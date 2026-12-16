@@ -2,8 +2,7 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
 import type { Bindings } from './types'
-import { stripeRoutes } from './routes/stripe'
-import { supabaseRoutes } from './routes/supabase'
+import { emailRoutes } from './routes/email'
 
 const app = new Hono<{ Bindings: Bindings }>()
 
@@ -21,8 +20,7 @@ app.use('*', async (c, next) => {
 
 app.get('/', (c) => c.json({ ok: true, message: 'Backend funcionando' }))
 
-app.route('/stripe', stripeRoutes)
-app.route('/items', supabaseRoutes)
+app.route('/email', emailRoutes)
 
 app.notFound((c) => c.json({ error: 'Ruta no encontrada' }, 404))
 

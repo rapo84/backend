@@ -1,5 +1,6 @@
 # Copia este archivo a .dev.vars para desarrollo local (.dev.vars NO se sube a git)
-STRIPE_SECRET_KEY=sk_test_xxx
-STRIPE_WEBHOOK_SECRET=whsec_xxx
-SUPABASE_URL=https://xxxx.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=xxx
+RESEND_API_KEY=re_xxx
+# Remitente: debe ser de un dominio verificado en Resend (o onboarding@resend.dev para pruebas)
+EMAIL_FROM=Mi App <onboarding@resend.dev>
+# Destinatario fijo del endpoint /email/test
+EMAIL_TEST_TO=tu-correo@ejemplo.com
