@@ -1,0 +1,5 @@
+# Copia este archivo a .dev.vars para desarrollo local (.dev.vars NO se sube a git)
+STRIPE_SECRET_KEY=sk_test_xxx
+STRIPE_WEBHOOK_SECRET=whsec_xxx
+SUPABASE_URL=https://xxxx.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=xxx

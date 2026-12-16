@@ -1,0 +1,9 @@
+name = "backend"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Variables NO secretas. Los secretos se guardan con `wrangler secret put`.
+[vars]
+# Dominios de tus webs que pueden llamar al backend (separados por comas)
+ALLOWED_ORIGINS = "http://localhost:4321,http://localhost:5173"
