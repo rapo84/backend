@@ -52,15 +52,60 @@ Nunca en `wrangler.toml` ni en git. Al implementarlo hay que añadir también
 
 ## Esquema
 
-Está en `schema.sql`. Dos tablas:
+Está en `schema.sql`. Tres tablas:
 
-- `clients`: una fila por cliente (`slug`, `from_address`, `origin`,
+- `clients`: una fila por cliente (`slug`, `from_address`,
   `confirmation_subject`, `confirmation_text`).
 - `client_owners`: los correos que reciben el formulario de cada cliente.
+- `client_origins`: las webs desde las que se puede llamar al formulario de cada
+  cliente (CORS). Un cliente puede tener varias (con y sin `www`, dominio de
+  pruebas...). Formato: esquema + dominio (+ puerto), **sin barra final**:
+  `https://dominioa.com`. La base rechaza valores con barra final o sin
+  `http(s)://`.
+
+### CORS por cliente
+
+Todos los endpoints de clientes viven bajo `/clients/:slug/...` (por ejemplo
+`POST /clients/:slug/forms`) y su CORS sale siempre de la tabla `client_origins`. El
+cliente se identifica por el `slug` de la ruta. El navegador envía antes una
+petición `OPTIONS` a esa misma URL, así que el `slug` está disponible en ambas.
+El backend busca los orígenes de ese cliente y solo permite el acceso si el
+`Origin` de la petición coincide exactamente con uno. Un único middleware
+(`app.use('/clients/:slug/*', ...)`) cubre todos los endpoints de clientes, actuales y
+futuros. Añadir un cliente o una web es insertar filas, sin redesplegar. Cada
+petición (y su comprobación previa) consulta la base: una caché en memoria de
+unos minutos lo reduce.
+
+`ALLOWED_ORIGINS` de `wrangler.toml` ya no se usa para rutas de clientes. Las
+reglas **no se apilan**: el middleware CORS global de `src/index.ts`
+(`app.use('*', ...)`) debe excluir `/clients/*`; si no, rechazaría los orígenes de los
+clientes por no estar en `ALLOWED_ORIGINS`. Ver `../plan-formularios-email.md`,
+sección "Rutas de clientes y CORS".
+
+Para probar en local, insertar `http://localhost:4321` como origen de un cliente
+de prueba en la rama de desarrollo de Neon.
+
+CORS solo controla a los navegadores; no sustituye a Turnstile ni a los límites
+de envío.
 
 **Máximo de propietarios por cliente: 50**, que es lo que admite Resend por correo.
 Se comprueba en el código al cargar la configuración, no en la base de datos. Se
 define en una única constante (`MAX_OWNERS`) que usan la validación y los tests.
+
+### Si ya ejecutaste la versión anterior del esquema
+
+La primera versión tenía una columna `clients.origin`. Como `create table if not
+exists` no modifica tablas existentes, hay que migrar a mano: ejecutar el bloque
+`client_origins` de `schema.sql`, copiar los valores y borrar la columna:
+
+```sql
+insert into client_origins (client_id, origin)
+select id, origin from clients;
+
+alter table clients drop column origin;
+```
+
+Si aún no habías ejecutado nada, ignora este apartado.
 
 ### Crear o recrear la base
 

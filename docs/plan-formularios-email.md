@@ -63,7 +63,7 @@ type ClientConfig = {
   slug: string                 // 'cliente-a', va en la ruta
   from: string                 // 'Web A <hola@dominioa.com>'
   owners: string[]             // de 1 a 50
-  origin: string               // 'https://dominioa.com'
+  origins: string[]            // ['https://dominioa.com', 'https://www.dominioa.com']
   confirmation: { subject: string; text: string }
 }
 ```
@@ -78,15 +78,107 @@ type ClientConfig = {
 correo. Es poco probable llegar a ese número, pero no cuesta tenerlo. Se define
 en una única constante (`MAX_OWNERS`) usada por la validación y los tests.
 
-## Base de datos (Neon)
+### Base de datos (Neon)
 
 Documentada aparte en [`docs/neon/`](neon/README.md): cómo se conecta desde el
 Worker, secretos, advertencias y pasos de implementación. El SQL para crear y
 recrear las tablas está en [`docs/neon/schema.sql`](neon/schema.sql).
 
+### Rutas de clientes y CORS
+
+**Regla general:** todo endpoint que llama la web de un cliente va bajo el prefijo
+`/clients/:slug/...` y su CORS sale **siempre de la base de datos** (`client_origins`).
+Esto vale para el formulario de contacto y para cualquier endpoint futuro:
+
+```
+POST /clients/:slug/forms      formulario de contacto (este plan)
+/clients/:slug/newsletter      (futuro)
+/clients/:slug/reservas        (futuro)
+```
+
+Un único middleware, `app.use('/clients/:slug/*', ...)`, resuelve el CORS de todas
+esas rutas. Añadir una funcionalidad nueva es colgar la ruta de ese prefijo, sin
+tocar `wrangler.toml`. Dar de alta un cliente o una web es insertar filas en Neon
+(propietarios y orígenes). El prefijo `/clients/` es una convención; se puede cambiar
+por otro antes de implementar.
+
+`ALLOWED_ORIGINS` de `wrangler.toml` queda solo para rutas que **no** son de
+clientes, y casi no hay ninguna:
+
+| Ruta | CORS |
+| ---- | ---- |
+| `/clients/:slug/*` (cualquier endpoint de cliente) | Base de datos (`client_origins`) |
+| `/` | No necesita |
+| Webhooks (los llama un servidor, no un navegador) | No interviene CORS |
+| `/email/test` | `ALLOWED_ORIGINS`; se elimina antes de producción |
+
+Cuando `/email/test` desaparezca, `ALLOWED_ORIGINS` puede quitarse. Mientras no
+exista la base de datos, es lo único que hay.
+
+**Desarrollo en local:** para probar desde `localhost`, insertar
+`http://localhost:4321` (o el puerto que sea) como origen de un cliente de prueba
+en la **rama de desarrollo** de Neon. Así producción no lo tiene.
+
+**Cuidado al implementarlo:** hoy el CORS es un middleware global en
+`src/index.ts` (`app.use('*', ...)`) que solo deja pasar los orígenes de
+`ALLOWED_ORIGINS`. Si se deja así, rechazará los orígenes de los clientes (no
+están en esa lista) y habría que rellenar las dos listas. Hay que hacer que:
+
+- `/clients/:slug/*` use **su propia comprobación contra la base**, por `slug`, también
+  para la petición `OPTIONS` previa del navegador;
+- el CORS global **no se aplique** a `/clients/*` y siga solo para el resto.
+
+El detalle del mecanismo está en `docs/neon/README.md`, sección "CORS por
+cliente".
+
+### Campos del formulario: genéricos
+
+Los campos habituales son nombre, email, teléfono y mensaje, pero cada web puede
+tener más, menos o distintos, y puede tener **varios formularios**. Por eso el
+backend **no conoce los campos de antemano**: recibe un objeto JSON y pone en el
+correo al propietario **todos los campos que lleguen**, sea cual sea su número o
+nombre. Añadir o quitar un campo en la web de un cliente no requiere tocar el
+backend ni la base de datos (no hay tabla de campos).
+
+Lo único que el backend exige:
+
+- **`email`**: obligatorio y con formato válido. Es el destinatario de la
+  confirmación y el `replyTo` del correo al propietario.
+- **Límites duros** (valores provisionales, se fijan al implementar): máximo 30
+  campos, nombre de campo de hasta 50 caracteres, valor de hasta 5000, y un tope
+  al tamaño total del cuerpo (p. ej. 50 KB).
+- **Solo texto**: números y booleanos se convierten a texto; objetos y listas se
+  rechazan con 400.
+- **Todo escapado** en el correo: nombres de campo y valores.
+- **Asunto fijo por cliente**, sin texto del usuario (salvo `_form`, ver abajo).
+- **Respeta el orden** en que llegan los campos y **omite los vacíos**.
+
+**Campos reservados:** cualquier clave que empiece por `_` es de uso interno, no
+se muestra como dato del formulario y no puede usarse para otra cosa.
+
+- `_form` (opcional): nombre del formulario del que viene el envío, para cuando
+  una misma web tiene varios ("contacto", "presupuesto"...). Aparece en el cuerpo
+  del correo y, **ya saneado**, en el asunto: solo letras, números, espacios,
+  guion y guion bajo, hasta 50 caracteres; si no cumple, se ignora. Si falta, se
+  usa un texto genérico.
+- Para Turnstile (más adelante) se reservará también `cf-turnstile-response`, que
+  no se incluirá en el correo.
+
+**Qué se pierde frente a validar campos en el servidor:** el backend no puede
+exigir que teléfono o mensaje estén rellenos (eso lo valida el formulario en el
+navegador y se puede saltar con Postman; lo peor que pasa es un correo
+incompleto), y los nombres de los campos hacen de etiquetas, así que la web debe
+usar nombres legibles. Si algún cliente necesitara validación en servidor, se
+puede añadir entonces.
+
+**Guía para quien desarrolla la web del cliente:**
+[`guia-frontend-formularios.md`](guia-frontend-formularios.md). Está escrita para
+copiarla al repo del frontend. Cada vez que cambie el contrato (campos
+reservados, límites, respuestas, URL) hay que actualizarla.
+
 ### Endpoint
 
-`POST /forms/:clienteId` (nombre provisional).
+`POST /clients/:slug/forms`.
 
 Flujo:
 
@@ -99,6 +191,9 @@ Flujo:
    hay que hacer fallar todo el formulario: el propietario ya recibió el
    contacto.
 5. Usar `idempotencyKey` para evitar duplicados si el navegador reintenta.
+
+El CORS de este endpoint no lo gestiona el middleware global: ver "CORS: global
+vs por cliente".
 
 Se prefieren **dos envíos separados** frente al batch: al ser atómico, un
 problema con el correo del usuario haría que el propietario perdiera el
@@ -125,12 +220,20 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
 
 1. ~~¿Dónde se guarda la configuración de clientes?~~ **Resuelta: base de datos
    en Neon.**
-2. ¿Qué campos tiene el formulario? (nombre, email, mensaje, teléfono...) ¿Es el
-   mismo para todos los clientes o cambia por web?
-3. ¿Se añade Turnstile desde el principio o se deja funcionando primero y se
-   añade después?
-4. ¿`ALLOWED_ORIGINS` sigue siendo global o se separa por cliente? Con la base
-   de datos podría salir de la columna `origin` (CORS dinámico por cliente).
+2. ~~¿Qué campos tiene el formulario?~~ **Resuelta:** los habituales son
+   nombre, email, teléfono y mensaje, pero **cambian según la web de cada
+   cliente**. El backend acepta campos genéricos (solo `email` es obligatorio,
+   con límites duros) y un campo reservado `_form` para distinguir formularios.
+   Ver "Campos del formulario: genéricos".
+3. ~~¿Se añade Turnstile desde el principio?~~ **Resuelta: no.** Primero se deja
+   el formulario funcionando sin Turnstile y se añade después, en un paso
+   aparte, para poder ver cómo se comporta antes y después (es la primera vez
+   que se usa).
+4. ~~¿`ALLOWED_ORIGINS` global o por cliente?~~ **Resuelta:** los endpoints de
+   clientes (`/clients/:slug/*`) toman siempre los orígenes de la tabla
+   `client_origins`; `ALLOWED_ORIGINS` no se usa para ellos. Hasta que exista la
+   base de datos sigue en `wrangler.toml` (se edita y un push despliega). Ver
+   "Rutas de clientes y CORS".
 5. ~~¿Máximo de propietarios por cliente?~~ **Resuelta: 50.**
 
 ## Pasos de implementación (cuando se decida)
@@ -140,8 +243,55 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
    (de 1 a `MAX_OWNERS` = 50 propietarios).
 2. Función para escapar HTML y construir los correos (propietario y
    confirmación).
-3. Endpoint `POST /forms/:clienteId` con validación de campos.
-4. Tests: cliente desconocido, campos inválidos, escapado de HTML, más de 50 propietarios
+3. Endpoint `POST /clients/:slug/forms` con validación de campos.
+3b. **CORS por cliente:** en `src/index.ts`, excluir `/clients/*` del middleware CORS
+   global y añadir un middleware `app.use('/clients/:slug/*', ...)` que consulte
+   `client_origins` por `slug` (también en `OPTIONS`). Comprobar que dar de alta
+   un cliente nuevo, o añadir un endpoint nuevo bajo `/clients/:slug/`, no requiere
+   tocar `ALLOWED_ORIGINS`.
+4. Tests: CORS (origen del cliente permitido, origen de otro cliente rechazado,
+   `OPTIONS` previo correcto, `/clients/*` no afectado por `ALLOWED_ORIGINS`),
+   cliente desconocido, `email` ausente o inválido, límites (nº de campos, longitud
+   de nombre y valor, tamaño total), valores no textuales rechazados, campos
+   reservados `_...` no mostrados, `_form` saneado, orden de campos y vacíos
+   omitidos, escapado de HTML, más de 50 propietarios
    rechazado, fallo de la confirmación sin fallar el formulario, idempotencia.
-5. Anti-spam (Turnstile) y límite de envíos.
-6. Retirar o proteger `/email/test` antes de producción.
+5. **Comprobar que todo funciona de punta a punta sin Turnstile** (con un cliente
+   de prueba cuyo propietario sea tu propio correo; no dar la URL a clientes
+   reales todavía, porque sin anti-bots el endpoint se puede usar para spam).
+6. **Turnstile**, en un paso aparte. Probar el endpoint antes y después del
+   cambio para ver exactamente qué aporta y cómo se comporta.
+7. **Límite de envíos** por IP y por correo, también en un paso aparte.
+8. Retirar o proteger `/email/test` antes de producción.
+9. **Reglas para agentes** (ver sección siguiente).
+
+## Reglas para agentes (después de implementar)
+
+Una vez implementado, hay que dejar las convenciones escritas donde los agentes
+de IA las lean automáticamente, para que no dependan de la memoria de nadie.
+
+**Dónde:** `.claude/rules/`, la carpeta de Claude Code para instrucciones del
+proyecto divididas en un archivo por tema. Según su documentación, las reglas sin
+`paths:` se cargan al empezar la sesión, y las que llevan `paths:` en la cabecera
+YAML solo cuando Claude lee o edita un archivo que coincide, para no gastar
+contexto de más. Son guía, no se hacen cumplir a la fuerza (para eso están los
+hooks y los permisos).
+
+Nota: si también se usa otro agente (por ejemplo el de Cursor), tiene su propia
+carpeta (`.cursor/rules/`); no se ha comprobado aquí. Si hace falta, se puede
+mantener `AGENTS.md` o duplicar lo esencial.
+
+**Archivos propuestos** (uno por tema, cortos, con el porqué de cada regla):
+
+| Archivo | Qué recoge |
+| ------- | ---------- |
+| `client-endpoints.md` (`paths: src/routes/**`) | Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar `docs/guia-frontend-formularios.md` |
+| `email.md` | Todo envío pasa por `src/services/email.ts`, nunca se llama a Resend directamente; los destinatarios de propietarios salen de la configuración, nunca del body; escapar el HTML de lo que escribe el usuario; dos envíos separados (propietario primero) en lugar de batch; `idempotencyKey` |
+| `database.md` | Consultas siempre parametrizadas (plantillas con `${}`); cualquier cambio de esquema se refleja en `docs/neon/schema.sql` y `docs/neon/README.md` en el mismo cambio; `MAX_OWNERS` es la única fuente del máximo de propietarios |
+| `secrets-and-config.md` | Secretos solo en `.dev.vars` y en el dashboard o `wrangler secret put`, nunca en `wrangler.toml` ni en git; no secretos en `[vars]`; al añadir una variable, actualizar `.dev.vars.example` y `Bindings` en `src/types.ts` |
+| `security.md` | Validar y limitar la longitud de todo input; CORS no sustituye a Turnstile ni a los límites de envío; no poner texto libre del usuario en el asunto sin quitar saltos de línea |
+| `conventions.md` | Documentos y comentarios en español; archivos en UTF-8 (el README ya se rompió una vez por la codificación); cada servicio nuevo lleva tests con Vitest; ejecutar `npm run typecheck` y `npm test` antes de dar algo por terminado |
+
+Al crearlas, revisar cada regla contra el código ya implementado: si algo
+cambió durante la implementación, la regla debe reflejar lo que hay, no lo que
+se planeó.

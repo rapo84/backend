@@ -5,12 +5,10 @@
 
 create table if not exists clients (
   id                   serial primary key,
-  -- Identificador corto que va en la ruta: POST /forms/:slug
+  -- Identificador corto que va en la ruta: POST /clients/:slug/forms
   slug                 text unique not null,
   -- Remitente, de un dominio verificado en Resend: 'Web A <hola@dominioa.com>'
   from_address         text not null,
-  -- Origen permitido por CORS: 'https://dominioa.com'
-  origin               text not null,
   -- Correo de confirmación que recibe el usuario
   confirmation_subject text not null,
   confirmation_text    text not null
@@ -24,18 +22,31 @@ create table if not exists client_owners (
   primary key (client_id, email)
 );
 
+-- Orígenes (webs) desde los que se puede llamar al formulario de cada cliente (CORS).
+-- Un cliente puede tener varios: con y sin www, dominio de pruebas, etc.
+-- Formato: esquema + dominio (+ puerto), SIN barra final ni ruta.
+-- Ej.: 'https://dominioa.com' (correcto), 'https://dominioa.com/' (incorrecto).
+create table if not exists client_origins (
+  client_id int  not null references clients(id) on delete cascade,
+  origin    text not null check (origin ~ '^https?://[^/\s]+$'),
+  primary key (client_id, origin)
+);
+
 -- Ejemplo de alta de un cliente (descomentar y adaptar):
 --
 -- with c as (
---   insert into clients (slug, from_address, origin, confirmation_subject, confirmation_text)
+--   insert into clients (slug, from_address, confirmation_subject, confirmation_text)
 --   values (
 --     'cliente-a',
 --     'Web A <hola@dominioa.com>',
---     'https://dominioa.com',
 --     'Hemos recibido tu solicitud',
 --     'Gracias por escribirnos. Te responderemos lo antes posible.'
 --   )
 --   returning id
 -- )
--- insert into client_owners (client_id, email)
--- select id, unnest(array['contacto@dominioa.com']) from c;
+-- , o as (
+--   insert into client_owners (client_id, email)
+--   select id, unnest(array['contacto@dominioa.com']) from c
+-- )
+-- insert into client_origins (client_id, origin)
+-- select id, unnest(array['https://dominioa.com', 'https://www.dominioa.com']) from c;
