@@ -20,8 +20,9 @@ export class EmailError extends Error {
   constructor(
     message: string,
     public readonly code: 'VALIDATION' | 'PROVIDER',
+    options?: { cause?: unknown },
   ) {
-    super(message)
+    super(message, options)
     this.name = 'EmailError'
   }
 }
@@ -39,7 +40,7 @@ export type EmailClient = {
   }
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+export const EMAIL_RE =/^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const toList = (v: string | string[]) => (Array.isArray(v) ? v : [v])
 
 function validate(input: SendEmailInput) {
@@ -86,7 +87,9 @@ export function createEmailService(
 
       if (error || !data) {
         console.error('Resend error:', error)
-        throw new EmailError(error?.message ?? 'Error desconocido de Resend', 'PROVIDER')
+        throw new EmailError(error?.message ?? 'Error desconocido de Resend', 'PROVIDER', {
+          cause: error,
+        })
       }
       return { id: data.id }
     },

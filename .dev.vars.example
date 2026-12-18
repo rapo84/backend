@@ -4,3 +4,5 @@ RESEND_API_KEY=re_xxx
 EMAIL_FROM=Mi App <onboarding@resend.dev>
 # Destinatario fijo del endpoint /email/test
 EMAIL_TEST_TO=tu-correo@ejemplo.com
+# Cadena de conexión de Neon. En local, la de la rama `dev` (nunca la de producción)
+DATABASE_URL=postgresql://usuario:contrasena@host/basedatos?sslmode=require

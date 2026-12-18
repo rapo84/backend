@@ -71,4 +71,12 @@ describe('createEmailService.sendEmail', () => {
     await expect(p).rejects.toBeInstanceOf(EmailError)
     await expect(p).rejects.toMatchObject({ code: 'PROVIDER', message: 'domain not verified' })
   })
+
+  it('conserva el error original de Resend como cause', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const original = { message: 'domain not verified', name: 'validation_error' }
+    const { client } = makeClient({ data: null, error: original })
+    const p = createEmailService(env, client).sendEmail({ to: 'a@b.com', subject: 's', text: 't' })
+    await expect(p).rejects.toMatchObject({ cause: original })
+  })
 })
