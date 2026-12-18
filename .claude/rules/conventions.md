@@ -19,8 +19,10 @@
 7. **No hacer commit ni push sin que lo pida quien manda.** Un `git push` a `main`
    **despliega** (el repo está conectado a Cloudflare).
 8. **Documentación en el mismo cambio que el código**: `docs/plan-formularios-email.md`,
-   `docs/neon/` y las guías de `docs/guias-frontend/` (que se copian al repo del
-   frontend de cada cliente) se actualizan junto con lo que describen.
+   `docs/neon/`, `docs/alta-de-cliente.md` y las guías de `docs/guias-frontend/` (que
+   se copian al repo del frontend de cada cliente) se actualizan junto con lo que
+   describen. Si una funcionalidad nueva exige algo al dar de alta un cliente, se
+   añade a `docs/alta-de-cliente.md` (tabla "Funcionalidades").
 9. **Verificar contra la documentación oficial** antes de afirmar cómo funciona una
    librería o servicio (Cloudflare, Resend, Neon, Turnstile). Si algo no se ha
    comprobado, decirlo. Si una prueba real contradice la documentación (pasó con las

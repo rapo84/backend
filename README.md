@@ -25,6 +25,7 @@ src/
   lib/
     read-body.ts            Lectura del cuerpo con tope de bytes
 docs/
+  alta-de-cliente.md        Pasos para dar de alta un cliente nuevo (Resend, Turnstile, Neon)
   plan-formularios-email.md Diseño y decisiones
   neon/                     Base de datos: esquema SQL, migraciones y notas
   guias-frontend/           Guías para copiar al repo del frontend de cada cliente
@@ -60,8 +61,9 @@ la base de datos (`client_form_settings`).
 ## Clientes
 
 Todo lo que llama la web de un cliente va bajo `/clients/:slug/...`. Dar de alta un
-cliente es insertar filas en Neon (ver `docs/neon/`): no se toca código ni
-`wrangler.toml`. El CORS de cada cliente sale de su tabla de orígenes.
+cliente es insertar filas en Neon: no se toca código ni `wrangler.toml`. Los pasos
+completos (Resend, Turnstile, base de datos, pruebas y entrega al frontend) están en
+`docs/alta-de-cliente.md`. El CORS de cada cliente sale de su tabla de orígenes.
 
 La guía para quien desarrolla la web del cliente está en `docs/guias-frontend/`.
 

@@ -69,3 +69,5 @@ de contacto, newsletter, reservas...). Todos siguen la misma convención.
 3. Tests: respuesta correcta, validación, y que los destinatarios salen de la
    configuración. El CORS ya está cubierto por `src/routes/clients.test.ts`.
 4. Actualizar o crear la guía del endpoint en `docs/guias-frontend/`.
+5. Añadir la funcionalidad a la tabla "Funcionalidades" de `docs/alta-de-cliente.md`
+   (qué necesita un cliente para usarla y qué tabla de ajustes lleva).
