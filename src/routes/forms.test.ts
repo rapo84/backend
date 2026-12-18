@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createFormRoutes, type FormRoutesDeps } from './forms'
-import type { createEmailService } from '../services/email'
-import { ClientError, type ClientConfig } from '../services/clients'
+import { createClientRoutes } from './clients'
+import type { EmailApi } from './forms'
+import type { ClientConfig } from '../services/clients'
 import { EmailError } from '../services/email'
 import { MAX_BODY_CHARS } from '../services/form-emails'
 import type { Bindings } from '../types'
@@ -14,33 +14,21 @@ const client: ClientConfig = {
   confirmation: { subject: 'Hemos recibido tu solicitud', text: 'Gracias por escribirnos.' },
 }
 
-type EmailApi = Pick<ReturnType<typeof createEmailService>, 'sendEmail'>
-
 const env = {} as Bindings
 const valid = { Nombre: 'Ana', email: 'ana@ejemplo.com', Mensaje: 'Hola', _form: 'contacto' }
 
-const setup = (
-  opts: {
-    client?: ClientConfig | null | Error
-    sendEmail?: ReturnType<typeof vi.fn>
-  } = {},
-) => {
-  const getClientBySlug = vi.fn(async () => {
-    const c = opts.client === undefined ? client : opts.client
-    if (c instanceof Error) throw c
-    return c
-  })
+const setup = (opts: { sendEmail?: ReturnType<typeof vi.fn> } = {}) => {
+  const getClientBySlug = vi.fn(async (slug: string) => (slug === client.slug ? client : null))
   const sendEmail = opts.sendEmail ?? vi.fn().mockResolvedValue({ id: 'x' })
-  const deps: FormRoutesDeps = {
+  const app = createClientRoutes({
     clients: () => ({ getClientBySlug }),
     email: () => ({ sendEmail: sendEmail as unknown as EmailApi['sendEmail'] }),
-  }
-  const app = createFormRoutes(deps)
+  })
+  // Sin cabecera Origin (como Postman o curl): el CORS se prueba en clients.test.ts
   const post = (
     body: BodyInit | null,
     headers: Record<string, string> = { 'Content-Type': 'application/json' },
-    slug = 'cliente-a',
-  ) => app.request(`/${slug}/forms`, { method: 'POST', headers, body }, env)
+  ) => app.request('/cliente-a/forms', { method: 'POST', headers, body }, env)
   return { post, getClientBySlug, sendEmail }
 }
 
@@ -57,17 +45,22 @@ describe('POST /:slug/forms', () => {
     expect(sendEmail).toHaveBeenCalledTimes(2)
     const [owner] = sendEmail.mock.calls[0]
     const [confirmation] = sendEmail.mock.calls[1]
-    expect(owner).toMatchObject({ to: client.owners, replyTo: 'ana@ejemplo.com', from: client.from })
+    expect(owner).toMatchObject({
+      to: client.owners,
+      replyTo: 'ana@ejemplo.com',
+      from: client.from,
+    })
     expect(confirmation).toMatchObject({
       to: 'ana@ejemplo.com',
       subject: 'Hemos recibido tu solicitud',
     })
   })
 
-  it('busca el cliente por el slug de la ruta', async () => {
-    const { post, getClientBySlug } = setup()
+  it('el correo al propietario se envía antes que la confirmación', async () => {
+    const { post, sendEmail } = setup()
     await post(JSON.stringify(valid))
-    expect(getClientBySlug).toHaveBeenCalledWith('cliente-a')
+    expect(sendEmail.mock.calls[0][0].to).toEqual(client.owners)
+    expect(sendEmail.mock.calls[1][0].to).toBe('ana@ejemplo.com')
   })
 
   it('los destinatarios salen de la configuración, no del cuerpo', async () => {
@@ -80,47 +73,18 @@ describe('POST /:slug/forms', () => {
     expect(owner.to).not.toContain('atacante@malo.com')
   })
 
-  it('404 si el cliente no existe, sin enviar nada', async () => {
-    const { post, sendEmail } = setup({ client: null })
-    const res = await post(JSON.stringify(valid), undefined, 'no-existe')
-    expect(res.status).toBe(404)
-    expect(sendEmail).not.toHaveBeenCalled()
-  })
-
-  it('503 genérico si falla la base de datos, sin filtrar la causa', async () => {
-    const { post, sendEmail } = setup({
-      client: new ClientError('No se pudo consultar la base de datos', 'DATABASE', {
-        cause: new Error('password authentication failed'),
-      }),
-    })
-    const res = await post(JSON.stringify(valid))
-    expect(res.status).toBe(503)
-    const text = await res.text()
-    expect(text).not.toContain('password')
-    expect(text).not.toContain('base de datos')
-    expect(sendEmail).not.toHaveBeenCalled()
-  })
-
-  it('500 genérico si la configuración del cliente es inválida', async () => {
-    const { post } = setup({ client: new ClientError('sin propietarios', 'INVALID_CONFIG') })
-    const res = await post(JSON.stringify(valid))
-    expect(res.status).toBe(500)
-    expect(await res.json()).toEqual({ error: 'Error interno' })
-  })
-
-  it('registra la causa real en los logs cuando falla la carga del cliente', async () => {
-    const cause = new Error('password authentication failed')
-    const { post } = setup({ client: new ClientError('x', 'DATABASE', { cause }) })
-    await post(JSON.stringify(valid))
-    expect(console.error).toHaveBeenCalledWith(
-      'No se pudo cargar el cliente',
-      expect.objectContaining({ slug: 'cliente-a', error: expect.objectContaining({ cause }) }),
-    )
-  })
-
   it('415 si el Content-Type no es application/json', async () => {
     const { post, sendEmail } = setup()
     const res = await post(JSON.stringify(valid), { 'Content-Type': 'text/plain' })
+    expect(res.status).toBe(415)
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('415 si es un formulario nativo (urlencoded)', async () => {
+    const { post, sendEmail } = setup()
+    const res = await post('email=ana%40ejemplo.com', {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    })
     expect(res.status).toBe(415)
     expect(sendEmail).not.toHaveBeenCalled()
   })

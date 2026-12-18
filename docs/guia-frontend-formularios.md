@@ -185,6 +185,7 @@ Notas sobre el ejemplo:
 | ------ | ----------- | ------ |
 | `200` | Recibido y enviado al propietario | `{ "ok": true }` |
 | `400` | Datos inválidos: falta `email`, `email` mal formado, valor que no es texto, límites superados | `{ "error": "..." }` |
+| `403` | El origen de la web no está registrado para este cliente *(desde un navegador se ve como error de CORS)* | `{ "error": "Origen no permitido" }` |
 | `404` | El `slug` no existe | `{ "error": "Cliente no encontrado" }` |
 | `413` | El cuerpo enviado es demasiado grande | `{ "error": "..." }` |
 | `415` | Falta `Content-Type: application/json` | `{ "error": "..." }` |
@@ -203,7 +204,11 @@ ya esté en la bandeja del propietario.
 
 - **El navegador dice "CORS" o la petición se bloquea:** el origen de la web no
   está registrado en el backend, o está mal escrito (barra final, `www` de más o
-  de menos, `http` en lugar de `https`). Pide que lo revisen.
+  de menos, `http` en lugar de `https`). Pide que lo revisen. Ojo: desde un
+  navegador, un `slug` incorrecto (404), un origen no registrado (403) y un fallo
+  temporal de la base de datos del backend (503) **se ven igual**, como un error
+  de CORS sin mensaje. Para distinguirlos, prueba la misma petición con Postman o
+  curl (sin cabecera `Origin`), donde sí se ve el mensaje.
 - **404:** el `slug` está mal escrito o no existe.
 - **415:** falta la cabecera `Content-Type: application/json`, o se está enviando
   el formulario de forma nativa (sin `fetch`). Ver el aviso de la sección "El

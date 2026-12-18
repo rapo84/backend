@@ -119,14 +119,24 @@ exista la base de datos, es lo único que hay.
 `http://localhost:4321` (o el puerto que sea) como origen de un cliente de prueba
 en la **rama de desarrollo** de Neon. Así producción no lo tiene.
 
-**Cuidado al implementarlo:** hoy el CORS es un middleware global en
-`src/index.ts` (`app.use('*', ...)`) que solo deja pasar los orígenes de
-`ALLOWED_ORIGINS`. Si se deja así, rechazará los orígenes de los clientes (no
-están en esa lista) y habría que rellenar las dos listas. Hay que hacer que:
+**Implementado (paso 3b):** el CORS global de `src/index.ts` se salta las rutas
+`/clients/*`, y el middleware `src/middleware/client-context.ts` (aplicado una
+sola vez en `src/routes/clients.ts` con `routes.use('/:slug/*', ...)`) hace, por
+cada petición, con **una sola consulta** a la base:
 
-- `/clients/:slug/*` use **su propia comprobación contra la base**, por `slug`, también
-  para la petición `OPTIONS` previa del navegador;
-- el CORS global **no se aplique** a `/clients/*` y siga solo para el resto.
+1. Carga el cliente por `slug` (404 si no existe, 503 si falla la base).
+2. Si la petición trae `Origin`, debe coincidir **exactamente** con uno de los
+   orígenes del cliente; si no, **403** y no se envía nada. Sin `Origin`
+   (Postman, curl, servidores) pasa: CORS solo protege frente a navegadores.
+3. Responde la petición previa `OPTIONS` (204) y añade las cabeceras CORS.
+
+Un endpoint nuevo se registra en `src/routes/clients.ts` y recibe el cliente ya
+cargado (`c.get('client')`) y el CORS ya resuelto, sin tocar `ALLOWED_ORIGINS`.
+
+Consecuencia para el navegador: como el origen solo se puede verificar cuando el
+cliente existe y la base responde, los errores **404 (cliente inexistente), 403
+(origen no permitido) y 503 (base caída)** llegan **sin cabeceras CORS**, así que
+la web los verá como un error de CORS y no podrá leer el mensaje. Es esperado.
 
 El detalle del mecanismo está en `docs/neon/README.md`, sección "CORS por
 cliente".
@@ -261,11 +271,10 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
 2. Función para escapar HTML y construir los correos (propietario y
    confirmación).
 3. Endpoint `POST /clients/:slug/forms` con validación de campos.
-3b. **CORS por cliente:** en `src/index.ts`, excluir `/clients/*` del middleware CORS
-   global y añadir un middleware `app.use('/clients/:slug/*', ...)` que consulte
-   `client_origins` por `slug` (también en `OPTIONS`). Comprobar que dar de alta
-   un cliente nuevo, o añadir un endpoint nuevo bajo `/clients/:slug/`, no requiere
-   tocar `ALLOWED_ORIGINS`.
+3b. **CORS por cliente** *(hecho)*: `src/index.ts` excluye `/clients/*` del CORS
+   global y `src/middleware/client-context.ts` resuelve el CORS por cliente
+   (también en `OPTIONS`). Dar de alta un cliente nuevo, o añadir un endpoint
+   nuevo bajo `/clients/:slug/`, no requiere tocar `ALLOWED_ORIGINS`.
 4. Tests: CORS (origen del cliente permitido, origen de otro cliente rechazado,
    `OPTIONS` previo correcto, `/clients/*` no afectado por `ALLOWED_ORIGINS`),
    cliente desconocido, `email` ausente o inválido, límites (nº de campos, longitud
@@ -302,7 +311,7 @@ mantener `AGENTS.md` o duplicar lo esencial.
 
 | Archivo | Qué recoge |
 | ------- | ---------- |
-| `client-endpoints.md` (`paths: src/routes/**`) | Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; todo POST de cliente exige `Content-Type: application/json` (415 si no) y lee el cuerpo con tope de bytes; si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar `docs/guia-frontend-formularios.md` |
+| `client-endpoints.md` (`paths: src/routes/**`) | **Ya creada** en `.claude/rules/`. Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; todo POST de cliente exige `Content-Type: application/json` (415 si no) y lee el cuerpo con tope de bytes; si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar `docs/guia-frontend-formularios.md` |
 | `email.md` | Todo envío pasa por `src/services/email.ts`, nunca se llama a Resend directamente; los destinatarios de propietarios salen de la configuración, nunca del body; escapar el HTML de lo que escribe el usuario; dos envíos separados (propietario primero) en lugar de batch; `idempotencyKey` |
 | `database.md` | Consultas siempre parametrizadas (plantillas con `${}`); cualquier cambio de esquema se refleja en `docs/neon/schema.sql` y `docs/neon/README.md` en el mismo cambio; `MAX_OWNERS` es la única fuente del máximo de propietarios |
 | `secrets-and-config.md` | Secretos solo en `.dev.vars` y en el dashboard o `wrangler secret put`, nunca en `wrangler.toml` ni en git; no secretos en `[vars]`; al añadir una variable, actualizar `.dev.vars.example` y `Bindings` en `src/types.ts` |

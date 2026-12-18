@@ -69,10 +69,12 @@ Todos los endpoints de clientes viven bajo `/clients/:slug/...` (por ejemplo
 `POST /clients/:slug/forms`) y su CORS sale siempre de la tabla `client_origins`. El
 cliente se identifica por el `slug` de la ruta. El navegador envía antes una
 petición `OPTIONS` a esa misma URL, así que el `slug` está disponible en ambas.
-El backend busca los orígenes de ese cliente y solo permite el acceso si el
-`Origin` de la petición coincide exactamente con uno. Un único middleware
-(`app.use('/clients/:slug/*', ...)`) cubre todos los endpoints de clientes, actuales y
-futuros. Añadir un cliente o una web es insertar filas, sin redesplegar. Cada
+El backend busca los orígenes de ese cliente y, si la petición trae `Origin`,
+solo permite el acceso cuando coincide **exactamente** con uno (si no, 403). Sin
+cabecera `Origin` (Postman, curl, servidores) la petición pasa. Un único
+middleware (`src/middleware/client-context.ts`, aplicado en
+`src/routes/clients.ts`) cubre todos los endpoints de clientes, actuales y
+futuros, y carga el cliente una sola vez por petición. Añadir un cliente o una web es insertar filas, sin redesplegar. Cada
 petición (y su comprobación previa) consulta la base: una caché en memoria de
 unos minutos lo reduce.
 
