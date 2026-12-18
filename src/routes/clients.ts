@@ -26,7 +26,7 @@ const defaultDeps: ClientRoutesDeps = {
  * Convención (ver docs/plan-formularios-email.md): todo endpoint de cliente va
  * bajo `/clients/:slug/...`. El middleware se aplica una sola vez aquí, así que
  * cualquier endpoint nuevo registrado en este router tiene automáticamente el
- * cliente cargado y su CORS resuelto, sin tocar `ALLOWED_ORIGINS`.
+ * cliente cargado y su CORS resuelto, sin tocar la configuración del Worker.
  */
 export function createClientRoutes(deps: ClientRoutesDeps = defaultDeps) {
   const routes = new Hono<ClientAppEnv>()

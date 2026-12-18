@@ -1,8 +1,7 @@
 export type Bindings = {
-  ALLOWED_ORIGINS: string
+  /** Secreto: clave de API de Resend */
   RESEND_API_KEY: string
-  EMAIL_FROM: string
-  EMAIL_TEST_TO: string
+  /** Secreto: cadena de conexión de Neon (en local, la de la rama `dev`) */
   DATABASE_URL: string
   /** Rate Limiting de Cloudflare (se declaran en wrangler.toml) */
   FORM_LIMIT_IP: RateLimit

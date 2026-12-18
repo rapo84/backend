@@ -28,9 +28,7 @@ vi.mock('./services/clients', async (importOriginal) => {
 
 const { default: app } = await import('./index')
 
-const env = {
-  ALLOWED_ORIGINS: 'http://localhost:4321,http://localhost:5173',
-} as Bindings
+const env = {} as Bindings
 
 const preflight = (path: string, origin: string) =>
   app.request(
@@ -46,27 +44,38 @@ const preflight = (path: string, origin: string) =>
     env,
   )
 
-describe('CORS global (ALLOWED_ORIGINS) en rutas que no son de clientes', () => {
-  it('permite un origen de ALLOWED_ORIGINS', async () => {
-    const res = await app.request('/', { headers: { Origin: 'http://localhost:4321' } }, env)
+describe('rutas generales', () => {
+  it('GET / responde 200 con un mensaje', async () => {
+    const res = await app.request('/', {}, env)
     expect(res.status).toBe(200)
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:4321')
+    expect(await res.json()).toEqual({ ok: true, message: 'Backend funcionando' })
   })
 
-  it('no permite un origen que no está en ALLOWED_ORIGINS', async () => {
-    const res = await app.request('/', { headers: { Origin: 'https://dominioa.com' } }, env)
+  it('una ruta desconocida responde 404 en JSON', async () => {
+    const res = await app.request('/no-existe', {}, env)
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'Ruta no encontrada' })
+  })
+
+  it('el endpoint de prueba /email/test ya no existe', async () => {
+    const res = await app.request('/email/test', { method: 'POST' }, env)
+    expect(res.status).toBe(404)
+  })
+
+  it('no hay CORS global: / no devuelve cabeceras CORS aunque venga con Origin', async () => {
+    const res = await app.request('/', { headers: { Origin: 'http://localhost:4321' } }, env)
     expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
   })
 })
 
-describe('/clients/* no depende de ALLOWED_ORIGINS', () => {
-  it('permite el origen de un cliente aunque NO esté en ALLOWED_ORIGINS', async () => {
+describe('el CORS de /clients/* sale de la base de datos, por cliente', () => {
+  it('permite el origen registrado del cliente', async () => {
     const res = await preflight('/clients/cliente-a/forms', 'https://dominioa.com')
     expect(res.status).toBe(204)
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://dominioa.com')
   })
 
-  it('rechaza un origen de ALLOWED_ORIGINS si no es del cliente', async () => {
+  it('rechaza un origen que no es del cliente', async () => {
     const res = await preflight('/clients/cliente-a/forms', 'http://localhost:4321')
     expect(res.status).toBe(403)
     expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()

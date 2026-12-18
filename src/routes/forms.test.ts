@@ -165,7 +165,7 @@ describe('POST /:slug/forms', () => {
   })
 
   it('500 si el envío al propietario falla por un error que no es del proveedor', async () => {
-    const sendEmail = vi.fn().mockRejectedValue(new EmailError('Falta EMAIL_FROM', 'VALIDATION'))
+    const sendEmail = vi.fn().mockRejectedValue(new EmailError('Falta el remitente', 'VALIDATION'))
     const { post } = setup({ sendEmail })
     expect((await post(JSON.stringify(valid))).status).toBe(500)
   })

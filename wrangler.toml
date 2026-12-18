@@ -3,10 +3,9 @@ main = "src/index.ts"
 compatibility_date = "2024-11-01"
 compatibility_flags = ["nodejs_compat"]
 
-# Variables NO secretas. Los secretos se guardan con `wrangler secret put`.
-[vars]
-# Dominios de tus webs que pueden llamar al backend (separados por comas)
-ALLOWED_ORIGINS = "http://localhost:4321,http://localhost:5173"
+# Variables NO secretas: ahora mismo no hay ninguna. El CORS de cada cliente vive en la base
+# de datos (tabla client_origins). Los secretos (RESEND_API_KEY, DATABASE_URL) NO van aquí:
+# se guardan en Cloudflare (dashboard o `wrangler secret put`) y en .dev.vars en local.
 
 # Límite de envíos de formularios (Rate Limiting de Cloudflare). Ver src/services/rate-limit.ts.
 # limit = peticiones permitidas en `period` segundos (solo 10 o 60), POR UBICACIÓN de

@@ -22,7 +22,7 @@ export type ClientAppEnv = {
  *    protege frente a navegadores, el resto lo cubren Turnstile y los límites.
  * 3. Responde la petición previa `OPTIONS` del navegador.
  *
- * Sustituye al CORS global (`ALLOWED_ORIGINS`), que no se aplica a `/clients/*`.
+ * No existe CORS global: el de cada cliente sale de la base de datos.
  * Ver docs/plan-formularios-email.md, "Rutas de clientes y CORS".
  */
 export function clientContext(

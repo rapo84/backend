@@ -1,40 +1,69 @@
 # Backend (Hono + Cloudflare Workers)
 
-API con Hono desplegada como Cloudflare Worker. Envía correos con Resend.
+API con Hono desplegada como Cloudflare Worker. Gestiona los formularios de contacto
+de las webs de varios clientes: valida el envío, lo protege con Turnstile y límites de
+envío, y manda los correos con Resend. La configuración de cada cliente vive en Neon
+(Postgres).
 
 ## Estructura
 
 ```
 src/
-  index.ts          App principal: CORS, rutas, errores
-  types.ts          Tipos de variables de entorno
+  index.ts                  App principal: rutas y errores
+  types.ts                  Tipos de secretos y bindings
+  middleware/
+    client-context.ts       Carga el cliente por slug y resuelve su CORS
   routes/
-    email.ts        /email/test (prueba de Resend)
+    clients.ts              Router de /clients/:slug/... (aquí se registran los endpoints)
+    forms.ts                POST /clients/:slug/forms
   services/
-    email.ts        Capa única de envío (Resend) + tests
-wrangler.toml       Configuración del Worker
-.dev.vars.example   Plantilla de secretos para local
+    clients.ts              Configuración de clientes (Neon)
+    email.ts                Único punto de envío (Resend)
+    form-emails.ts          Valida el formulario y construye los correos
+    turnstile.ts            Verificación anti-bots (Cloudflare Turnstile)
+    rate-limit.ts           Límite de envíos
+  lib/
+    read-body.ts            Lectura del cuerpo con tope de bytes
+docs/
+  plan-formularios-email.md Diseño y decisiones
+  neon/                     Base de datos: esquema SQL, migraciones y notas
+  guias-frontend/           Guías para copiar al repo del frontend de cada cliente
+.claude/rules/              Reglas del proyecto para agentes de IA
+wrangler.toml               Configuración del Worker (bindings, observabilidad)
+.dev.vars.example           Plantilla de secretos para local
 ```
 
 ## Empezar
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # rellena tus claves
+cp .dev.vars.example .dev.vars   # rellena RESEND_API_KEY y DATABASE_URL (rama dev de Neon)
 npm run dev                      # http://localhost:8787
+npm test                         # tests (Vitest)
+npm run typecheck
 ```
 
 Prueba: `curl http://localhost:8787/`
 
-## Secretos en producción
+## Secretos
 
-Nunca subas claves a git. Guárdalas en Cloudflare:
+Solo hay dos. Nunca subas claves a git.
 
-```bash
-npx wrangler secret put RESEND_API_KEY
-npx wrangler secret put EMAIL_FROM
-npx wrangler secret put EMAIL_TEST_TO
-```
+| Secreto | Local | Producción |
+| ------- | ----- | ---------- |
+| `RESEND_API_KEY` | `.dev.vars` | Dashboard de Cloudflare o `npx wrangler secret put RESEND_API_KEY` |
+| `DATABASE_URL` | `.dev.vars` (rama `dev` de Neon) | Dashboard de Cloudflare o `npx wrangler secret put DATABASE_URL` (rama de producción) |
+
+Las claves secretas de Turnstile de cada cliente no son variables de entorno: están en
+la base de datos (`client_form_settings`).
+
+## Clientes
+
+Todo lo que llama la web de un cliente va bajo `/clients/:slug/...`. Dar de alta un
+cliente es insertar filas en Neon (ver `docs/neon/`): no se toca código ni
+`wrangler.toml`. El CORS de cada cliente sale de su tabla de orígenes.
+
+La guía para quien desarrolla la web del cliente está en `docs/guias-frontend/`.
 
 ## Desplegar
 
@@ -45,24 +74,11 @@ npm run deploy
 
 Wrangler te dará una URL tipo `https://backend.TU-USUARIO.workers.dev`.
 
-## CORS
+Si el repo está conectado a Cloudflare (Workers & Pages > Import a repository), cada
+`git push` a `main` despliega. Antes de desplegar un cambio de esquema, ejecuta la
+migración en la rama de producción de Neon (ver `docs/neon/README.md`).
 
-Edita `ALLOWED_ORIGINS` en `wrangler.toml` con los dominios de tus webs
-(separados por comas). Añade ahí tu dominio de producción.
+## Límite de envíos
 
-## Despliegue automático (opcional)
-
-En el panel de Cloudflare: Workers & Pages > Create > Import a repository,
-y se desplegará con cada `git push`.
-
-## Email (Resend)
-
-Toda la lógica de envío vive en `src/services/email.ts`
-(`createEmailService(env).sendEmail(...)`). Cada caso de uso tendrá su
-endpoint, que arma el contenido y llama a esa capa.
-
-Tests: `npm test`.
-
-Prueba manual (Postman): `POST http://localhost:8787/email/test` con body JSON
-opcional `{ "subject": "...", "message": "..." }`. Siempre envía a
-`EMAIL_TEST_TO`.
+Los dos límites (por visitante y por cliente) se configuran en `wrangler.toml`,
+sección `[[ratelimits]]`.

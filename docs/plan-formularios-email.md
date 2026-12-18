@@ -40,7 +40,7 @@ Ya existe (`src/services/email.ts`):
   `idempotencyKey`.
 - Validación de formato de correos y `EmailError` (`VALIDATION` / `PROVIDER`).
 - Tests del servicio (`npm test`).
-- Endpoint de prueba `POST /email/test`, que siempre envía a `EMAIL_TEST_TO`.
+- (El endpoint de prueba `POST /email/test` se eliminó en el paso 8.)
 
 Falta:
 
@@ -118,18 +118,13 @@ tocar `wrangler.toml`. Dar de alta un cliente o una web es insertar filas en Neo
 (propietarios y orígenes). El prefijo `/clients/` es una convención; se puede cambiar
 por otro antes de implementar.
 
-`ALLOWED_ORIGINS` de `wrangler.toml` queda solo para rutas que **no** son de
-clientes, y casi no hay ninguna:
+**No hay CORS global ni `ALLOWED_ORIGINS`** (eliminados en el paso 8):
 
 | Ruta | CORS |
 | ---- | ---- |
 | `/clients/:slug/*` (cualquier endpoint de cliente) | Base de datos (`client_origins`) |
 | `/` | No necesita |
 | Webhooks (los llama un servidor, no un navegador) | No interviene CORS |
-| `/email/test` | `ALLOWED_ORIGINS`; se elimina antes de producción |
-
-Cuando `/email/test` desaparezca, `ALLOWED_ORIGINS` puede quitarse. Mientras no
-exista la base de datos, es lo único que hay.
 
 **Desarrollo en local:** para probar desde `localhost`, insertar
 `http://localhost:4321` (o el puerto que sea) como origen de un cliente de prueba
@@ -388,13 +383,17 @@ protegiendo. Hay que mirar los logs si se sospecha que no está activo.
    `docs/neon/migrations/001-identity-and-form-settings.sql` en cada rama de Neon. Probar
    el endpoint antes y después del cambio para ver exactamente qué aporta.
 7. **Límite de envíos** *(hecho)*, en un paso aparte: ver "Límite de envíos".
-8. Retirar o proteger `/email/test` antes de producción.
-9. **Reglas para agentes** (ver sección siguiente).
+8. **Retirar `/email/test`** *(hecho)*. Se eliminó el endpoint, el CORS global y
+   `ALLOWED_ORIGINS`; las variables `EMAIL_TEST_TO` y `EMAIL_FROM` ya no existen:
+   el remitente es obligatorio en cada envío y lo define cada cliente
+   (`client_form_settings.from_address`). Los secretos del Worker son solo
+   `RESEND_API_KEY` y `DATABASE_URL`.
+9. **Reglas para agentes** *(hecho)*: ver sección siguiente.
 
-## Reglas para agentes (después de implementar)
+## Reglas para agentes
 
-Una vez implementado, hay que dejar las convenciones escritas donde los agentes
-de IA las lean automáticamente, para que no dependan de la memoria de nadie.
+**Hecho (paso 9).** Las convenciones están escritas donde los agentes de IA las leen
+automáticamente, para que no dependan de la memoria de nadie.
 
 **Dónde:** `.claude/rules/`, la carpeta de Claude Code para instrucciones del
 proyecto divididas en un archivo por tema. Según su documentación, las reglas sin
@@ -407,18 +406,18 @@ Nota: si también se usa otro agente (por ejemplo el de Cursor), tiene su propia
 carpeta (`.cursor/rules/`); no se ha comprobado aquí. Si hace falta, se puede
 mantener `AGENTS.md` o duplicar lo esencial.
 
-**Archivos propuestos** (uno por tema, cortos, con el porqué de cada regla):
+**Archivos** (uno por tema, cortos, con el porqué de cada regla). Todos creados en
+`.claude/rules/`:
 
 | Archivo | Qué recoge |
 | ------- | ---------- |
-| `client-endpoints.md` (`paths: src/routes/**`) | **Ya creada** en `.claude/rules/`. Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; todo POST de cliente exige `Content-Type: application/json` (415 si no) y lee el cuerpo con tope de bytes; todo endpoint de formulario verifica Turnstile con la clave del propio cliente (403 `TURNSTILE_FAILED`); si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar las guías de `docs/guias-frontend/` |
-| `email.md` | Todo envío pasa por `src/services/email.ts`, nunca se llama a Resend directamente; los destinatarios de propietarios salen de la configuración, nunca del body; escapar el HTML de lo que escribe el usuario; dos envíos separados (propietario primero) en lugar de batch; `idempotencyKey` |
+| `client-endpoints.md` (`paths: src/routes/**`) | **Ya creada** en `.claude/rules/`. Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins` (no hay CORS global ni `ALLOWED_ORIGINS`); todo POST de cliente exige `Content-Type: application/json` (415 si no) y lee el cuerpo con tope de bytes; todo endpoint de formulario verifica Turnstile con la clave del propio cliente (403 `TURNSTILE_FAILED`); si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar las guías de `docs/guias-frontend/` |
+| `email.md` (`paths: src/services/email*, form-emails*, src/routes/**`) | **Ya creada.** Todo envío pasa por `src/services/email.ts`, nunca se llama a Resend directamente; los destinatarios de propietarios salen de la configuración, nunca del body; escapar el HTML de lo que escribe el usuario; dos envíos separados (propietario primero) en lugar de batch; `idempotencyKey` |
 | `database.md` (`paths: src/services/clients*.ts, docs/neon/**`) | **Ya creada** en `.claude/rules/`. Consultas parametrizadas; todo cambio de esquema = `schema.sql` + migración numerada + README; migración en producción antes que el código; `clients` solo identidad; el Worker carga solo lo que usa; con datos sensibles, rol limitado para el Worker; un rol por proyecto |
-| `secrets-and-config.md` | Secretos solo en `.dev.vars` y en el dashboard o `wrangler secret put`, nunca en `wrangler.toml` ni en git; no secretos en `[vars]`; al añadir una variable, actualizar `.dev.vars.example` y `Bindings` en `src/types.ts` |
+| `secrets-and-config.md` (`paths: wrangler.toml, .dev.vars*, src/types.ts, src/index.ts`) | **Ya creada.** Secretos solo en `.dev.vars` y en el dashboard o `wrangler secret put`, nunca en `wrangler.toml` ni en git; no secretos en `[vars]`; al añadir una variable, actualizar `.dev.vars.example` y `Bindings` en `src/types.ts` |
 | `errors-and-logging.md` (`paths: src/**/*.ts`) | **Ya creada** en `.claude/rules/`. Los servicios lanzan error propio con `code` y adjuntan siempre el original como `cause`; se registra la causa real con `console.error`; la respuesta HTTP es genérica; nunca secretos ni mensajes de usuarios en los logs |
-| `security.md` | Validar y limitar la longitud de todo input; CORS no sustituye a Turnstile ni a los límites de envío; no poner texto libre del usuario en el asunto sin quitar saltos de línea |
-| `conventions.md` | Documentos y comentarios en español; archivos en UTF-8 (el README ya se rompió una vez por la codificación); cada servicio nuevo lleva tests con Vitest; ejecutar `npm run typecheck` y `npm test` antes de dar algo por terminado; **un commit por funcionalidad terminada y con los tests en verde** (nunca mezclar dos funcionalidades; no hacer push sin pedirlo, porque un push a `main` despliega) |
+| `security.md` (`paths: src/**/*.ts`) | **Ya creada.** Validar y limitar la longitud de todo input; CORS no sustituye a Turnstile ni a los límites de envío; no poner texto libre del usuario en el asunto sin quitar saltos de línea |
+| `conventions.md` (sin `paths`: se carga siempre) | **Ya creada.** Documentos y comentarios en español; archivos en UTF-8 (el README ya se rompió una vez por la codificación); cada servicio nuevo lleva tests con Vitest; ejecutar `npm run typecheck` y `npm test` antes de dar algo por terminado; **un commit por funcionalidad terminada y con los tests en verde** (nunca mezclar dos funcionalidades; no hacer push sin pedirlo, porque un push a `main` despliega) |
 
-Al crearlas, revisar cada regla contra el código ya implementado: si algo
-cambió durante la implementación, la regla debe reflejar lo que hay, no lo que
-se planeó.
+Cada regla se escribió contra el código ya implementado. Si el código cambia, la
+regla se actualiza en el mismo cambio (ver `conventions.md`).

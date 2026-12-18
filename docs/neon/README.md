@@ -107,11 +107,9 @@ futuros, y carga el cliente una sola vez por petición. Añadir un cliente o una
 petición (y su comprobación previa) consulta la base: una caché en memoria de
 unos minutos lo reduce.
 
-`ALLOWED_ORIGINS` de `wrangler.toml` ya no se usa para rutas de clientes. Las
-reglas **no se apilan**: el middleware CORS global de `src/index.ts`
-(`app.use('*', ...)`) debe excluir `/clients/*`; si no, rechazaría los orígenes de los
-clientes por no estar en `ALLOWED_ORIGINS`. Ver `../plan-formularios-email.md`,
-sección "Rutas de clientes y CORS".
+Ya no existe CORS global ni `ALLOWED_ORIGINS`: el CORS de todas las rutas de clientes
+sale de esta tabla. Ver `../plan-formularios-email.md`, sección "Rutas de clientes y
+CORS".
 
 Para probar en local, insertar `http://localhost:4321` como origen de un cliente
 de prueba en la rama de desarrollo de Neon.

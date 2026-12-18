@@ -7,8 +7,8 @@ export type SendEmailInput = {
   html?: string
   text?: string
   replyTo?: string | string[]
-  /** Sobrescribe el remitente por defecto (EMAIL_FROM) */
-  from?: string
+  /** Remitente, de un dominio verificado en Resend. Lo define cada cliente. */
+  from: string
   /** Evita envíos duplicados si se reintenta la misma operación */
   idempotencyKey?: string
 }
@@ -61,7 +61,7 @@ function validate(input: SendEmailInput) {
  * y llaman a `sendEmail`; nada más debería hablar con Resend directamente.
  */
 export function createEmailService(
-  env: Pick<Bindings, 'RESEND_API_KEY' | 'EMAIL_FROM'>,
+  env: Pick<Bindings, 'RESEND_API_KEY'>,
   client?: EmailClient,
 ) {
   const resend: EmailClient =
@@ -70,8 +70,8 @@ export function createEmailService(
   return {
     async sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
       const to = validate(input)
-      const from = input.from ?? env.EMAIL_FROM
-      if (!from) throw new EmailError('Falta EMAIL_FROM', 'VALIDATION')
+      const from = input.from?.trim()
+      if (!from) throw new EmailError('Falta el remitente', 'VALIDATION')
 
       const { data, error } = await resend.emails.send(
         {

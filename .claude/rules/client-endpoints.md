@@ -18,10 +18,9 @@ de contacto, newsletter, reservas...). Todos siguen la misma convención.
    aplica una sola vez el middleware `src/middleware/client-context.ts`, que
    carga el cliente (`c.get('client')`) y resuelve el CORS. No volver a cargar el
    cliente dentro del endpoint: una consulta a la base por petición.
-3. **El CORS de estas rutas sale de la base de datos** (tabla `client_origins`),
-   nunca de `ALLOWED_ORIGINS`. El CORS global de `src/index.ts` se salta
-   `/clients/*`; no quitar esa excepción. Dar de alta un cliente o una web es
-   insertar filas en Neon: no se toca `wrangler.toml`.
+3. **El CORS de estas rutas sale de la base de datos** (tabla `client_origins`).
+   No existe CORS global ni `ALLOWED_ORIGINS`: no volver a añadirlos. Dar de alta un
+   cliente o una web es insertar filas en Neon, sin tocar `wrangler.toml`.
 4. **Un endpoint solo responde si el cliente tiene esa funcionalidad habilitada**
    (por ejemplo `client.forms`; si es `null`, 404) y si el cliente está `active`
    (el middleware responde 403 a los suspendidos).
