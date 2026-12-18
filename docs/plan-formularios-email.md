@@ -182,15 +182,29 @@ reservados, límites, respuestas, URL) hay que actualizarla.
 
 Flujo:
 
-1. Identificar al cliente por el id de la ruta; si no existe, 404.
-2. Validar los campos del formulario y el `email` del usuario.
-3. **Correo al propietario** (el importante): `to` = lista de propietarios,
+1. Identificar al cliente por el `slug` de la ruta; si no existe, 404. Si falla
+   la base de datos, 503 genérico.
+2. **Exigir `Content-Type: application/json`**; si no, 415. Es una decisión de
+   seguridad: un POST "simple" (`text/plain`, formulario nativo) se envía sin la
+   petición previa `OPTIONS` de CORS, y entonces cualquier web podría usar el
+   formulario de un cliente. Con JSON, el navegador siempre hace esa petición
+   previa y el CORS por cliente puede cerrar el paso. Consecuencia para el
+   frontend: no vale un `<form>` nativo, hay que enviar con `fetch`.
+3. Leer el cuerpo con un **tope en bytes** (413 si lo supera) y parsear el JSON
+   (400 si no es válido).
+4. Validar los campos del formulario y el `email` del usuario (400 con el motivo).
+5. **Correo al propietario** (el importante): `to` = lista de propietarios,
    `replyTo` = email del usuario, contenido con los datos del formulario
-   **escapados**.
-4. **Correo de confirmación al usuario**: plantilla del cliente. Si falla, no
+   **escapados**. Si falla, 502 genérico y no se envía la confirmación.
+6. **Correo de confirmación al usuario**: plantilla del cliente. Si falla, no
    hay que hacer fallar todo el formulario: el propietario ya recibió el
-   contacto.
-5. Usar `idempotencyKey` para evitar duplicados si el navegador reintenta.
+   contacto; se registra y se responde 200.
+7. `idempotencyKey` para evitar duplicados si el navegador reintenta: **pendiente
+   de decidir** cómo generarla (derivarla del contenido descartaría en silencio
+   un segundo envío legítimo con el mismo texto).
+
+Las respuestas de error son genéricas; la causa real va solo a los logs (ver la
+regla `errors-and-logging.md`).
 
 El CORS de este endpoint no lo gestiona el middleware global: ver "CORS: global
 vs por cliente".
@@ -211,6 +225,9 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
     sanitizado).
 - **CORS no basta:** solo protege frente a navegadores; Postman o curl lo
   ignoran.
+- **`Content-Type: application/json` obligatorio (415):** sin esto, CORS no
+  protegería ni siquiera frente a navegadores (los POST "simples" no hacen la
+  petición previa). Ver el flujo del endpoint.
 - **HTML:** escapar todo lo que escribe el usuario antes de meterlo en el correo
   del propietario (evita inyección de enlaces y HTML).
 - **Cabeceras:** no poner texto libre del usuario en el asunto sin quitar saltos
@@ -285,13 +302,13 @@ mantener `AGENTS.md` o duplicar lo esencial.
 
 | Archivo | Qué recoge |
 | ------- | ---------- |
-| `client-endpoints.md` (`paths: src/routes/**`) | Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar `docs/guia-frontend-formularios.md` |
+| `client-endpoints.md` (`paths: src/routes/**`) | Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; todo POST de cliente exige `Content-Type: application/json` (415 si no) y lee el cuerpo con tope de bytes; si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar `docs/guia-frontend-formularios.md` |
 | `email.md` | Todo envío pasa por `src/services/email.ts`, nunca se llama a Resend directamente; los destinatarios de propietarios salen de la configuración, nunca del body; escapar el HTML de lo que escribe el usuario; dos envíos separados (propietario primero) en lugar de batch; `idempotencyKey` |
 | `database.md` | Consultas siempre parametrizadas (plantillas con `${}`); cualquier cambio de esquema se refleja en `docs/neon/schema.sql` y `docs/neon/README.md` en el mismo cambio; `MAX_OWNERS` es la única fuente del máximo de propietarios |
 | `secrets-and-config.md` | Secretos solo en `.dev.vars` y en el dashboard o `wrangler secret put`, nunca en `wrangler.toml` ni en git; no secretos en `[vars]`; al añadir una variable, actualizar `.dev.vars.example` y `Bindings` en `src/types.ts` |
 | `errors-and-logging.md` (`paths: src/**/*.ts`) | **Ya creada** en `.claude/rules/`. Los servicios lanzan error propio con `code` y adjuntan siempre el original como `cause`; se registra la causa real con `console.error`; la respuesta HTTP es genérica; nunca secretos ni mensajes de usuarios en los logs |
 | `security.md` | Validar y limitar la longitud de todo input; CORS no sustituye a Turnstile ni a los límites de envío; no poner texto libre del usuario en el asunto sin quitar saltos de línea |
-| `conventions.md` | Documentos y comentarios en español; archivos en UTF-8 (el README ya se rompió una vez por la codificación); cada servicio nuevo lleva tests con Vitest; ejecutar `npm run typecheck` y `npm test` antes de dar algo por terminado |
+| `conventions.md` | Documentos y comentarios en español; archivos en UTF-8 (el README ya se rompió una vez por la codificación); cada servicio nuevo lleva tests con Vitest; ejecutar `npm run typecheck` y `npm test` antes de dar algo por terminado; **un commit por funcionalidad terminada y con los tests en verde** (nunca mezclar dos funcionalidades; no hacer push sin pedirlo, porque un push a `main` despliega) |
 
 Al crearlas, revisar cada regla contra el código ya implementado: si algo
 cambió durante la implementación, la regla debe reflejar lo que hay, no lo que

@@ -49,6 +49,14 @@ POST {URL_BASE}/clients/{slug}/forms
 Content-Type: application/json
 ```
 
+> **Importante: `Content-Type: application/json` es obligatorio.** Si falta o es
+> otro (`text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`),
+> el backend responde **415** y no envía nada. Esto significa que **un `<form>`
+> HTML con `action` y `method="post"` enviado de forma nativa NO funciona**: hay
+> que enviarlo con JavaScript (`fetch`), como en el ejemplo de más abajo. La
+> razón es de seguridad: con JSON, el navegador hace antes una comprobación previa
+> (CORS) que impide que otra web use el formulario de este cliente.
+
 El cuerpo es **un objeto JSON plano**: cada clave es un campo del formulario y
 cada valor es su contenido.
 
@@ -177,9 +185,12 @@ Notas sobre el ejemplo:
 | ------ | ----------- | ------ |
 | `200` | Recibido y enviado al propietario | `{ "ok": true }` |
 | `400` | Datos inválidos: falta `email`, `email` mal formado, valor que no es texto, límites superados | `{ "error": "..." }` |
-| `404` | El `slug` no existe | `{ "error": "..." }` |
-| `429` | Demasiados envíos seguidos | `{ "error": "..." }` |
+| `404` | El `slug` no existe | `{ "error": "Cliente no encontrado" }` |
+| `413` | El cuerpo enviado es demasiado grande | `{ "error": "..." }` |
+| `415` | Falta `Content-Type: application/json` | `{ "error": "..." }` |
+| `429` | Demasiados envíos seguidos *(aún no implementado)* | `{ "error": "..." }` |
 | `502` | El servicio de correo falló | `{ "error": "..." }` |
+| `503` | El backend no pudo consultar su base de datos; reintentar más tarde | `{ "error": "..." }` |
 | `500` | Error interno del backend | `{ "error": "Error interno" }` |
 
 Muestra al usuario un mensaje amable en todos los casos de error; no enseñes el
@@ -194,6 +205,9 @@ ya esté en la bandeja del propietario.
   está registrado en el backend, o está mal escrito (barra final, `www` de más o
   de menos, `http` en lugar de `https`). Pide que lo revisen.
 - **404:** el `slug` está mal escrito o no existe.
+- **415:** falta la cabecera `Content-Type: application/json`, o se está enviando
+  el formulario de forma nativa (sin `fetch`). Ver el aviso de la sección "El
+  endpoint".
 - **400:** abre la pestaña Red de las herramientas de desarrollo y mira el campo
   `error` de la respuesta. Lo más habitual es un `email` vacío o inválido.
 - **El correo no llega al propietario:** revisar spam. Si no está, pedir a quien

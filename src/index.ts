@@ -3,6 +3,7 @@ import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
 import type { Bindings } from './types'
 import { emailRoutes } from './routes/email'
+import { formRoutes } from './routes/forms'
 
 const app = new Hono<{ Bindings: Bindings }>()
 
@@ -21,6 +22,7 @@ app.use('*', async (c, next) => {
 app.get('/', (c) => c.json({ ok: true, message: 'Backend funcionando' }))
 
 app.route('/email', emailRoutes)
+app.route('/clients', formRoutes)
 
 app.notFound((c) => c.json({ error: 'Ruta no encontrada' }, 404))
 
