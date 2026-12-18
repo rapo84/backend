@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { ClientConfig } from './clients'
+import type { ClientConfig, FormSettings } from './clients'
 import {
   FormError,
   MAX_FIELDS,
@@ -10,18 +10,26 @@ import {
   buildFormEmails,
   buildOwnerEmail,
   escapeHtml,
+  getTurnstileToken,
   parseFormBody,
 } from './form-emails'
 
-const client: ClientConfig = {
-  slug: 'cliente-a',
+const forms: FormSettings = {
   from: 'Web A <hola@dominioa.com>',
-  owners: ['uno@dominioa.com', 'dos@dominioa.com'],
-  origins: ['https://dominioa.com'],
   confirmation: {
     subject: 'Hemos recibido tu solicitud',
     text: 'Gracias por escribirnos.\n\nTe responderemos lo antes posible.',
   },
+  turnstileSecret: 'secreto-de-prueba',
+}
+
+const client: ClientConfig = {
+  slug: 'cliente-a',
+  name: 'Cliente A',
+  status: 'active',
+  owners: ['uno@dominioa.com', 'dos@dominioa.com'],
+  origins: ['https://dominioa.com'],
+  forms,
 }
 
 const valid = {
@@ -176,14 +184,14 @@ describe('parseFormBody: _form', () => {
 
 describe('buildOwnerEmail', () => {
   it('va a todos los propietarios, desde el remitente del cliente y con replyTo del usuario', () => {
-    const owner = buildOwnerEmail(client, parseFormBody(valid))
-    expect(owner.from).toBe(client.from)
+    const owner = buildOwnerEmail(client, forms, parseFormBody(valid))
+    expect(owner.from).toBe(forms.from)
     expect(owner.to).toEqual(client.owners)
     expect(owner.replyTo).toBe('ana@ejemplo.com')
   })
 
   it('incluye todos los datos en texto y en HTML', () => {
-    const owner = buildOwnerEmail(client, parseFormBody(valid))
+    const owner = buildOwnerEmail(client, forms, parseFormBody(valid))
     expect(owner.text).toContain('Nombre: Ana Pérez')
     expect(owner.text).toContain('Mensaje: Quisiera un presupuesto.')
     expect(owner.html).toContain('Ana Pérez')
@@ -191,19 +199,19 @@ describe('buildOwnerEmail', () => {
   })
 
   it('el asunto es fijo y no contiene datos del usuario', () => {
-    const owner = buildOwnerEmail(client, parseFormBody(valid))
+    const owner = buildOwnerEmail(client, forms, parseFormBody(valid))
     expect(owner.subject).toBe('Nuevo mensaje de formulario - cliente-a')
     expect(owner.subject).not.toContain('Ana')
   })
 
   it('incluye el nombre del formulario (saneado) en asunto y cuerpo', () => {
-    const owner = buildOwnerEmail(client, parseFormBody({ ...valid, _form: 'presupuesto' }))
+    const owner = buildOwnerEmail(client, forms, parseFormBody({ ...valid, _form: 'presupuesto' }))
     expect(owner.subject).toBe('Nuevo mensaje (presupuesto) - cliente-a')
     expect(owner.text).toContain('formulario "presupuesto"')
   })
 
   it('un _form malicioso no llega al asunto', () => {
-    const owner = buildOwnerEmail(client, parseFormBody({ ...valid, _form: 'x\nBcc: a@b.com' }))
+    const owner = buildOwnerEmail(client, forms, parseFormBody({ ...valid, _form: 'x\nBcc: a@b.com' }))
     expect(owner.subject).toBe('Nuevo mensaje de formulario - cliente-a')
     expect(owner.subject).not.toMatch(/[\r\n]/)
   })
@@ -211,6 +219,7 @@ describe('buildOwnerEmail', () => {
   it('escapa el HTML de nombres de campo y valores', () => {
     const owner = buildOwnerEmail(
       client,
+      forms,
       parseFormBody({
         email: 'a@b.com',
         '<b>Campo</b>': '<script>alert(1)</script> & "comillas"',
@@ -223,13 +232,14 @@ describe('buildOwnerEmail', () => {
   })
 
   it('conserva los saltos de línea en el HTML como <br>', () => {
-    const owner = buildOwnerEmail(client, parseFormBody({ email: 'a@b.com', Mensaje: 'línea 1\nlínea 2' }))
+    const owner = buildOwnerEmail(client, forms, parseFormBody({ email: 'a@b.com', Mensaje: 'línea 1\nlínea 2' }))
     expect(owner.html).toContain('línea 1<br>línea 2')
   })
 
   it('no incluye campos reservados ni vacíos', () => {
     const owner = buildOwnerEmail(
       client,
+      forms,
       parseFormBody({ ...valid, Notas: '', _interno: 'secreto', 'cf-turnstile-response': 'tok' }),
     )
     expect(owner.text).not.toContain('Notas')
@@ -240,16 +250,16 @@ describe('buildOwnerEmail', () => {
 
 describe('buildConfirmationEmail', () => {
   it('va solo al usuario, desde el remitente del cliente, con su plantilla', () => {
-    const conf = buildConfirmationEmail(client, parseFormBody(valid))
-    expect(conf.from).toBe(client.from)
+    const conf = buildConfirmationEmail(forms, parseFormBody(valid))
+    expect(conf.from).toBe(forms.from)
     expect(conf.to).toBe('ana@ejemplo.com')
     expect(conf.subject).toBe('Hemos recibido tu solicitud')
-    expect(conf.text).toBe(client.confirmation.text)
+    expect(conf.text).toBe(forms.confirmation.text)
   })
 
   it('no contiene texto libre del usuario', () => {
     const conf = buildConfirmationEmail(
-      client,
+      forms,
       parseFormBody({ ...valid, Mensaje: 'TEXTO_DEL_USUARIO_UNICO', _form: 'FORM_UNICO' }),
     )
     const todo = `${conf.subject}${conf.text}${conf.html}`
@@ -260,7 +270,7 @@ describe('buildConfirmationEmail', () => {
 
   it('convierte la plantilla en párrafos HTML escapados', () => {
     const conf = buildConfirmationEmail(
-      { ...client, confirmation: { subject: 's', text: 'Hola <b>\n\nAdiós' } },
+      { ...forms, confirmation: { subject: 's', text: 'Hola <b>\n\nAdiós' } },
       parseFormBody(valid),
     )
     expect(conf.html).toBe('<p>Hola &lt;b&gt;</p><p>Adiós</p>')
@@ -268,7 +278,7 @@ describe('buildConfirmationEmail', () => {
 
   it('deja el asunto en una sola línea', () => {
     const conf = buildConfirmationEmail(
-      { ...client, confirmation: { subject: 'Hola\r\nBcc: x@y.com', text: 't' } },
+      { ...forms, confirmation: { subject: 'Hola\r\nBcc: x@y.com', text: 't' } },
       parseFormBody(valid),
     )
     expect(conf.subject).not.toMatch(/[\r\n]/)
@@ -277,19 +287,47 @@ describe('buildConfirmationEmail', () => {
 
 describe('buildFormEmails', () => {
   it('valida y devuelve formulario y los dos correos', () => {
-    const res = buildFormEmails(client, valid)
+    const res = buildFormEmails(client, forms, valid)
     expect(res.form.email).toBe('ana@ejemplo.com')
     expect(res.owner.to).toEqual(client.owners)
     expect(res.confirmation.to).toBe('ana@ejemplo.com')
   })
 
   it('lanza FormError si el cuerpo no es válido', () => {
-    expect(() => buildFormEmails(client, { Nombre: 'Ana' })).toThrow(FormError)
+    expect(() => buildFormEmails(client, forms, { Nombre: 'Ana' })).toThrow(FormError)
   })
 })
 
 describe('escapeHtml', () => {
   it('escapa & < > " y \'', () => {
     expect(escapeHtml(`&<>"'`)).toBe('&amp;&lt;&gt;&quot;&#39;')
+  })
+})
+
+describe('getTurnstileToken', () => {
+  it('devuelve el token de cf-turnstile-response', () => {
+    expect(getTurnstileToken({ email: 'a@b.com', 'cf-turnstile-response': 'tok123' })).toBe('tok123')
+  })
+
+  it('recorta espacios', () => {
+    expect(getTurnstileToken({ 'cf-turnstile-response': '  tok  ' })).toBe('tok')
+  })
+
+  it.each([
+    [{}],
+    [{ 'cf-turnstile-response': '' }],
+    [{ 'cf-turnstile-response': '   ' }],
+    [{ 'cf-turnstile-response': 123 }],
+    [{ 'cf-turnstile-response': { a: 1 } }],
+    [null],
+    [['x']],
+    ['texto'],
+  ])('devuelve null si falta o no es texto (%j)', (body) => {
+    expect(getTurnstileToken(body)).toBeNull()
+  })
+
+  it('el token no aparece en los correos', () => {
+    const { owner, confirmation } = buildFormEmails(client, forms, { ...valid, 'cf-turnstile-response': 'TOKEN_UNICO' })
+    expect(JSON.stringify([owner, confirmation])).not.toContain('TOKEN_UNICO')
   })
 })

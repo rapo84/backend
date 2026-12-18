@@ -56,17 +56,33 @@ Falta:
 **Decisión tomada: la configuración vive en una base de datos Postgres en
 Neon**, una fila por cliente. Todo lo relativo a la base de datos (conexión,
 secretos, esquema SQL, advertencias y pasos) está en `docs/neon/`. La forma de
-cada cliente, una vez cargada en el código, sería:
+cada cliente, una vez cargada en el código (`src/services/clients.ts`), es:
 
 ```ts
 type ClientConfig = {
-  slug: string                 // 'cliente-a', va en la ruta
-  from: string                 // 'Web A <hola@dominioa.com>'
-  owners: string[]             // de 1 a 50
+  slug: string                 // 'cliente-a', va en la ruta; no cambia nunca
+  name: string                 // nombre comercial
+  status: 'active' | 'suspended'
+  owners: string[]             // contactos, de 1 a 50; reciben los formularios
   origins: string[]            // ['https://dominioa.com', 'https://www.dominioa.com']
+  forms: FormSettings | null   // null = el cliente no tiene formularios
+}
+
+type FormSettings = {
+  from: string                 // 'Web A <hola@dominioa.com>'
   confirmation: { subject: string; text: string }
+  turnstileSecret: string      // widget de Turnstile de este cliente
 }
 ```
+
+**Separación identidad / funcionalidad:** `clients` solo identifica al cliente
+(`slug`, `name`, `phone` opcional, `status`, `created_at`). Lo que necesita cada
+funcionalidad vive en su propia tabla (`client_form_settings` para formularios;
+las futuras tendrán la suya). Así una web que solo lee datos se da de alta sin
+remitente ni clave de Turnstile, y `/clients/:slug/forms` responde 404 para ella.
+Contactos (`client_owners`) y orígenes (`client_origins`) son obligatorios para
+todos. Un cliente `suspended` responde 403 en todas sus rutas. El Worker solo carga
+lo que usa: `phone` y otros datos administrativos no se leen.
 
 - Los destinatarios de los propietarios salen **siempre de esta configuración**,
   nunca del body de la petición.
@@ -171,8 +187,8 @@ se muestra como dato del formulario y no puede usarse para otra cosa.
   del correo y, **ya saneado**, en el asunto: solo letras, números, espacios,
   guion y guion bajo, hasta 50 caracteres; si no cumple, se ignora. Si falta, se
   usa un texto genérico.
-- Para Turnstile (más adelante) se reservará también `cf-turnstile-response`, que
-  no se incluirá en el correo.
+- `cf-turnstile-response`: token de Turnstile (obligatorio, ver "Turnstile");
+  no se incluye en el correo.
 
 **Qué se pierde frente a validar campos en el servidor:** el backend no puede
 exigir que teléfono o mensaje estén rellenos (eso lo valida el formulario en el
@@ -181,10 +197,58 @@ incompleto), y los nombres de los campos hacen de etiquetas, así que la web deb
 usar nombres legibles. Si algún cliente necesitara validación en servidor, se
 puede añadir entonces.
 
-**Guía para quien desarrolla la web del cliente:**
-[`guia-frontend-formularios.md`](guia-frontend-formularios.md). Está escrita para
-copiarla al repo del frontend. Cada vez que cambie el contrato (campos
-reservados, límites, respuestas, URL) hay que actualizarla.
+**Guías para quien desarrolla la web del cliente:** carpeta
+[`guias-frontend/`](guias-frontend/README.md): `formularios.md` (este endpoint) y
+`turnstile.md` (el widget, general para cualquier endpoint). Están escritas para
+copiarlas al repo del frontend y no dependen de ningún framework. Cada vez que
+cambie el contrato (campos reservados, límites, respuestas, URL) hay que
+actualizarlas.
+
+### Turnstile (anti-bots)
+
+**Implementado (paso 6).** Un **widget de Cloudflare Turnstile por cliente**; la
+clave secreta de cada uno vive en `client_form_settings.turnstile_secret` (Neon),
+solo para los clientes con formularios. Razones de
+elegir un widget por cliente y no uno compartido: el plan gratuito limita a 10
+hostnames por widget (con `dominio.com` y `www` se agotaría con unos 5 clientes) y
+20 widgets por cuenta; un widget propio da estadísticas separadas y permite
+revocar uno sin afectar a los demás; y cambiarlo más tarde obligaría a tocar la
+`sitekey` de cada web ya publicada.
+
+Flujo en el endpoint, **después** de validar el formulario y **antes** de enviar
+nada: se lee `cf-turnstile-response` del cuerpo y se verifica con la clave del
+cliente (`src/services/turnstile.ts`). Va después de validar para que un error de
+validación (400) no gaste el token, que es de un solo uso.
+
+| Situación | Respuesta |
+| --------- | --------- |
+| Token válido | Continúa el envío |
+| Token ausente, caducado, usado o inválido | `403` con `code: "TURNSTILE_FAILED"` |
+| No se puede contactar con Cloudflare | `503` genérico |
+| La clave secreta del cliente es inválida | `500` genérico (error de configuración, se registra) |
+
+Un cliente con ajustes de formulario pero sin `turnstile_secret` es configuración
+inválida (500), nunca un formulario sin protección en silencio. Un cliente sin
+ajustes de formulario no tiene endpoint de formularios (404) ni necesita widget.
+
+**Seguridad:** la clave secreta es un secreto: no se registra, no se devuelve y no
+va en ningún correo (hay tests). Quien consiga `DATABASE_URL` las tendría todas;
+si más adelante hiciera falta, se podrían cifrar con una clave guardada como
+secreto del Worker.
+
+**Claves de prueba** (documentación de Cloudflare): la secreta
+`1x0000000000000000000000000000000AA` siempre valida, y **acepta cualquier token,
+incluso uno inventado** (comprobado contra la API de Cloudflare: `token-falso` y el
+token ficticio pasan igual). Una clave de prueba en producción deja ese cliente sin
+protección real, porque cualquier envío pasaría: úsala solo en la rama `dev` o en
+un cliente de pruebas que se borrará antes de salir a producción. Para probar que
+un token malo se rechaza, usar la secreta de prueba que siempre falla,
+`2x0000000000000000000000000000000AA` (responde `invalid-input-response`), o
+quitar el campo del token (se rechaza sin consultar a Cloudflare).
+
+Pendiente: el servidor podría comparar además el `hostname` que devuelve
+Cloudflare con los orígenes del cliente; no se hace porque con las claves de
+prueba no se conoce qué hostname devuelven.
 
 ### Endpoint
 
@@ -192,8 +256,9 @@ reservados, límites, respuestas, URL) hay que actualizarla.
 
 Flujo:
 
-1. Identificar al cliente por el `slug` de la ruta; si no existe, 404. Si falla
-   la base de datos, 503 genérico.
+1. Identificar al cliente por el `slug` de la ruta; si no existe, 404; si está
+   suspendido, 403. Si falla la base de datos, 503 genérico. Si el cliente no
+   tiene formularios habilitados (`forms` es null), 404.
 2. **Exigir `Content-Type: application/json`**; si no, 415. Es una decisión de
    seguridad: un POST "simple" (`text/plain`, formulario nativo) se envía sin la
    petición previa `OPTIONS` de CORS, y entonces cualquier web podría usar el
@@ -252,10 +317,11 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
    cliente**. El backend acepta campos genéricos (solo `email` es obligatorio,
    con límites duros) y un campo reservado `_form` para distinguir formularios.
    Ver "Campos del formulario: genéricos".
-3. ~~¿Se añade Turnstile desde el principio?~~ **Resuelta: no.** Primero se deja
-   el formulario funcionando sin Turnstile y se añade después, en un paso
+3. ~~¿Se añade Turnstile desde el principio?~~ **Resuelta: no.** Primero se dejó
+   el formulario funcionando sin Turnstile y se añadió después, en un paso
    aparte, para poder ver cómo se comporta antes y después (es la primera vez
-   que se usa).
+   que se usa). ~~¿Widget compartido o por cliente?~~ **Resuelta: uno por
+   cliente** (ver "Turnstile (anti-bots)").
 4. ~~¿`ALLOWED_ORIGINS` global o por cliente?~~ **Resuelta:** los endpoints de
    clientes (`/clients/:slug/*`) toman siempre los orígenes de la tabla
    `client_origins`; `ALLOWED_ORIGINS` no se usa para ellos. Hasta que exista la
@@ -285,8 +351,10 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
 5. **Comprobar que todo funciona de punta a punta sin Turnstile** (con un cliente
    de prueba cuyo propietario sea tu propio correo; no dar la URL a clientes
    reales todavía, porque sin anti-bots el endpoint se puede usar para spam).
-6. **Turnstile**, en un paso aparte. Probar el endpoint antes y después del
-   cambio para ver exactamente qué aporta y cómo se comporta.
+6. **Turnstile** *(hecho en código; pendiente de probar)*, en un paso aparte.
+   Antes de probarlo hay que ejecutar la migración
+   `docs/neon/migrations/001-identity-and-form-settings.sql` en cada rama de Neon. Probar
+   el endpoint antes y después del cambio para ver exactamente qué aporta.
 7. **Límite de envíos** por IP y por correo, también en un paso aparte.
 8. Retirar o proteger `/email/test` antes de producción.
 9. **Reglas para agentes** (ver sección siguiente).
@@ -311,9 +379,9 @@ mantener `AGENTS.md` o duplicar lo esencial.
 
 | Archivo | Qué recoge |
 | ------- | ---------- |
-| `client-endpoints.md` (`paths: src/routes/**`) | **Ya creada** en `.claude/rules/`. Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; todo POST de cliente exige `Content-Type: application/json` (415 si no) y lee el cuerpo con tope de bytes; si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar `docs/guia-frontend-formularios.md` |
+| `client-endpoints.md` (`paths: src/routes/**`) | **Ya creada** en `.claude/rules/`. Todo endpoint que llama la web de un cliente va bajo `/clients/:slug/...`; su CORS sale de `client_origins`; el CORS global no se aplica a `/clients/*`; no se toca `ALLOWED_ORIGINS` para clientes; todo POST de cliente exige `Content-Type: application/json` (415 si no) y lee el cuerpo con tope de bytes; todo endpoint de formulario verifica Turnstile con la clave del propio cliente (403 `TURNSTILE_FAILED`); si cambia el contrato del endpoint (campos reservados, límites, respuestas), actualizar las guías de `docs/guias-frontend/` |
 | `email.md` | Todo envío pasa por `src/services/email.ts`, nunca se llama a Resend directamente; los destinatarios de propietarios salen de la configuración, nunca del body; escapar el HTML de lo que escribe el usuario; dos envíos separados (propietario primero) en lugar de batch; `idempotencyKey` |
-| `database.md` | Consultas siempre parametrizadas (plantillas con `${}`); cualquier cambio de esquema se refleja en `docs/neon/schema.sql` y `docs/neon/README.md` en el mismo cambio; `MAX_OWNERS` es la única fuente del máximo de propietarios |
+| `database.md` (`paths: src/services/clients*.ts, docs/neon/**`) | **Ya creada** en `.claude/rules/`. Consultas parametrizadas; todo cambio de esquema = `schema.sql` + migración numerada + README; migración en producción antes que el código; `clients` solo identidad; el Worker carga solo lo que usa; con datos sensibles, rol limitado para el Worker; un rol por proyecto |
 | `secrets-and-config.md` | Secretos solo en `.dev.vars` y en el dashboard o `wrangler secret put`, nunca en `wrangler.toml` ni en git; no secretos en `[vars]`; al añadir una variable, actualizar `.dev.vars.example` y `Bindings` en `src/types.ts` |
 | `errors-and-logging.md` (`paths: src/**/*.ts`) | **Ya creada** en `.claude/rules/`. Los servicios lanzan error propio con `code` y adjuntan siempre el original como `cause`; se registra la causa real con `console.error`; la respuesta HTTP es genérica; nunca secretos ni mensajes de usuarios en los logs |
 | `security.md` | Validar y limitar la longitud de todo input; CORS no sustituye a Turnstile ni a los límites de envío; no poner texto libre del usuario en el asunto sin quitar saltos de línea |

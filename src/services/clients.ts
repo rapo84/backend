@@ -9,15 +9,32 @@ export const MAX_OWNERS = 50
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const MAX_SLUG_LENGTH = 50
 
-export type ClientConfig = {
-  slug: string
+export type ClientStatus = 'active' | 'suspended'
+
+/** Ajustes de la funcionalidad "formularios". Solo existen si el cliente la tiene habilitada. */
+export type FormSettings = {
   /** Remitente, de un dominio verificado en Resend */
   from: string
-  /** Propietarios que reciben el correo del formulario (1 a MAX_OWNERS) */
+  confirmation: { subject: string; text: string }
+  /** Clave secreta del widget de Turnstile de este cliente (un widget por cliente) */
+  turnstileSecret: string
+}
+
+/**
+ * Lo que el Worker necesita saber de un cliente en tiempo de ejecución.
+ * Los datos administrativos (teléfono, etc.) NO se cargan: el Worker solo lee
+ * lo mínimo que usa.
+ */
+export type ClientConfig = {
+  slug: string
+  name: string
+  status: ClientStatus
+  /** Contactos del cliente (1 a MAX_OWNERS); también reciben los correos de los formularios */
   owners: string[]
   /** Webs desde las que se puede llamar (CORS), sin barra final */
   origins: string[]
-  confirmation: { subject: string; text: string }
+  /** null si el cliente no tiene la funcionalidad de formularios habilitada */
+  forms: FormSettings | null
 }
 
 /** Error de la capa de clientes; los endpoints lo traducen a una respuesta HTTP. */
@@ -40,11 +57,36 @@ export type SqlClient = (
 
 type Row = {
   slug: string
-  from_address: string
-  confirmation_subject: string
-  confirmation_text: string
+  name: string
+  status: string
+  from_address: string | null
+  confirmation_subject: string | null
+  confirmation_text: string | null
+  turnstile_secret: string | null
   owners: string[]
   origins: string[]
+}
+
+const blank = (v: string | null | undefined) => v === null || v === undefined || !v.trim()
+
+function toForms(row: Row): FormSettings | null {
+  const fields = [row.from_address, row.confirmation_subject, row.confirmation_text, row.turnstile_secret]
+  // Sin fila en client_form_settings (left join): formularios no habilitados.
+  if (fields.every((f) => f === null)) return null
+  // Con fila, todos los campos son obligatorios (también la clave de Turnstile).
+  if (fields.some(blank))
+    throw new ClientError(
+      `El cliente "${row.slug}" tiene ajustes de formulario incompletos (¿falta la clave de Turnstile?)`,
+      'INVALID_CONFIG',
+    )
+  return {
+    from: row.from_address as string,
+    confirmation: {
+      subject: row.confirmation_subject as string,
+      text: row.confirmation_text as string,
+    },
+    turnstileSecret: row.turnstile_secret as string,
+  }
 }
 
 function toConfig(row: Row): ClientConfig {
@@ -60,15 +102,16 @@ function toConfig(row: Row): ClientConfig {
       `El cliente "${row.slug}" tiene un propietario con formato de correo inválido`,
       'INVALID_CONFIG',
     )
+  if (row.status !== 'active' && row.status !== 'suspended')
+    throw new ClientError(`El cliente "${row.slug}" tiene un estado desconocido`, 'INVALID_CONFIG')
+
   return {
     slug: row.slug,
-    from: row.from_address,
+    name: row.name,
+    status: row.status,
     owners,
     origins: row.origins ?? [],
-    confirmation: {
-      subject: row.confirmation_subject,
-      text: row.confirmation_text,
-    },
+    forms: toForms(row),
   }
 }
 
@@ -94,9 +137,12 @@ export function createClientService(
         rows = await sql`
           select
             c.slug,
-            c.from_address,
-            c.confirmation_subject,
-            c.confirmation_text,
+            c.name,
+            c.status,
+            fs.from_address,
+            fs.confirmation_subject,
+            fs.confirmation_text,
+            fs.turnstile_secret,
             coalesce(
               (select array_agg(o.email order by o.email)
                  from client_owners o where o.client_id = c.id),
@@ -108,6 +154,7 @@ export function createClientService(
               '{}'
             ) as origins
           from clients c
+          left join client_form_settings fs on fs.client_id = c.id
           where c.slug = ${slug}
         `
       } catch (e) {

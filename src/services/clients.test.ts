@@ -10,11 +10,23 @@ const env = { DATABASE_URL: 'postgresql://test' }
 
 const baseRow = {
   slug: 'cliente-a',
+  name: 'Cliente A',
+  status: 'active',
   from_address: 'Web A <hola@dominioa.com>',
   confirmation_subject: 'Hemos recibido tu solicitud',
   confirmation_text: 'Gracias por escribirnos.',
+  turnstile_secret: 'secreto-turnstile',
   owners: ['contacto@dominioa.com'],
   origins: ['https://dominioa.com', 'https://www.dominioa.com'],
+}
+
+/** Cliente sin la funcionalidad de formularios: el left join devuelve nulos. */
+const noFormsRow = {
+  ...baseRow,
+  from_address: null,
+  confirmation_subject: null,
+  confirmation_text: null,
+  turnstile_secret: null,
 }
 
 const makeSql = (rows: Record<string, unknown>[]) => {
@@ -32,19 +44,39 @@ const getCode = async (p: Promise<unknown>) => {
 }
 
 describe('createClientService.getClientBySlug', () => {
-  it('devuelve la configuración del cliente con propietarios y orígenes', async () => {
+  it('devuelve el cliente con propietarios, orígenes y ajustes de formulario', async () => {
     const { sql } = makeSql([baseRow])
     const res = await createClientService(env, sql).getClientBySlug('cliente-a')
     expect(res).toEqual({
       slug: 'cliente-a',
-      from: 'Web A <hola@dominioa.com>',
+      name: 'Cliente A',
+      status: 'active',
       owners: ['contacto@dominioa.com'],
       origins: ['https://dominioa.com', 'https://www.dominioa.com'],
-      confirmation: {
-        subject: 'Hemos recibido tu solicitud',
-        text: 'Gracias por escribirnos.',
+      forms: {
+        from: 'Web A <hola@dominioa.com>',
+        confirmation: {
+          subject: 'Hemos recibido tu solicitud',
+          text: 'Gracias por escribirnos.',
+        },
+        turnstileSecret: 'secreto-turnstile',
       },
     })
+  })
+
+  it('un cliente sin ajustes de formulario es válido y tiene forms = null', async () => {
+    const { sql } = makeSql([noFormsRow])
+    const res = await createClientService(env, sql).getClientBySlug('cliente-a')
+    expect(res).not.toBeNull()
+    expect(res?.forms).toBeNull()
+    expect(res?.owners).toEqual(['contacto@dominioa.com'])
+  })
+
+  it('no carga el teléfono ni otros datos administrativos', async () => {
+    const { sql, mock } = makeSql([baseRow])
+    await createClientService(env, sql).getClientBySlug('cliente-a')
+    const [strings] = mock.mock.calls[0]
+    expect(strings.join('')).not.toContain('phone')
   })
 
   it('pasa el slug como parámetro, no concatenado en la consulta', async () => {
@@ -75,6 +107,19 @@ describe('createClientService.getClientBySlug', () => {
     expect(res?.origins).toEqual([])
   })
 
+  it('devuelve el estado suspendido', async () => {
+    const { sql } = makeSql([{ ...baseRow, status: 'suspended' }])
+    const res = await createClientService(env, sql).getClientBySlug('cliente-a')
+    expect(res?.status).toBe('suspended')
+  })
+
+  it('rechaza un estado desconocido', async () => {
+    const { sql } = makeSql([{ ...baseRow, status: 'borrado' }])
+    expect(await getCode(createClientService(env, sql).getClientBySlug('cliente-a'))).toBe(
+      'INVALID_CONFIG',
+    )
+  })
+
   it('acepta exactamente MAX_OWNERS propietarios', async () => {
     const owners = Array.from({ length: MAX_OWNERS }, (_, i) => `o${i}@ejemplo.com`)
     const { sql } = makeSql([{ ...baseRow, owners }])
@@ -82,16 +127,35 @@ describe('createClientService.getClientBySlug', () => {
     expect(res?.owners).toHaveLength(MAX_OWNERS)
   })
 
-  it('rechaza un cliente sin propietarios', async () => {
-    const { sql } = makeSql([{ ...baseRow, owners: [] }])
-    expect(await getCode(createClientService(env, sql).getClientBySlug('cliente-a'))).toBe(
-      'INVALID_CONFIG',
-    )
+  it('rechaza un cliente sin propietarios, también si no tiene formularios', async () => {
+    for (const row of [{ ...baseRow, owners: [] }, { ...noFormsRow, owners: [] }]) {
+      const { sql } = makeSql([row])
+      expect(await getCode(createClientService(env, sql).getClientBySlug('cliente-a'))).toBe(
+        'INVALID_CONFIG',
+      )
+    }
   })
 
   it('rechaza un cliente con más de MAX_OWNERS propietarios', async () => {
     const owners = Array.from({ length: MAX_OWNERS + 1 }, (_, i) => `o${i}@ejemplo.com`)
     const { sql } = makeSql([{ ...baseRow, owners }])
+    expect(await getCode(createClientService(env, sql).getClientBySlug('cliente-a'))).toBe(
+      'INVALID_CONFIG',
+    )
+  })
+
+  it.each([null, '', '   '])(
+    'rechaza ajustes de formulario sin clave de Turnstile (%j)',
+    async (secret) => {
+      const { sql } = makeSql([{ ...baseRow, turnstile_secret: secret }])
+      expect(await getCode(createClientService(env, sql).getClientBySlug('cliente-a'))).toBe(
+        'INVALID_CONFIG',
+      )
+    },
+  )
+
+  it('rechaza ajustes de formulario incompletos (falta el remitente)', async () => {
+    const { sql } = makeSql([{ ...baseRow, from_address: null }])
     expect(await getCode(createClientService(env, sql).getClientBySlug('cliente-a'))).toBe(
       'INVALID_CONFIG',
     )

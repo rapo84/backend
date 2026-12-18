@@ -1,10 +1,10 @@
-import type { ClientConfig } from './clients'
+import type { ClientConfig, FormSettings } from './clients'
 import { EMAIL_RE, type SendEmailInput } from './email'
 
 /**
  * Validación del cuerpo de un formulario y construcción de los dos correos
  * (propietario y confirmación). Es código puro: sin red ni base de datos.
- * El contrato con la web del cliente está en docs/guia-frontend-formularios.md.
+ * El contrato con la web del cliente está en docs/guias-frontend/formularios.md.
  */
 
 // Límites duros (provisionales, ver docs/plan-formularios-email.md)
@@ -111,7 +111,11 @@ export function parseFormBody(body: unknown): ParsedForm {
 }
 
 /** Correo para los propietarios con todos los datos del formulario. */
-export function buildOwnerEmail(client: ClientConfig, form: ParsedForm): SendEmailInput {
+export function buildOwnerEmail(
+  client: Pick<ClientConfig, 'slug' | 'owners'>,
+  forms: FormSettings,
+  form: ParsedForm,
+): SendEmailInput {
   const subject = form.formName
     ? `Nuevo mensaje (${form.formName}) - ${client.slug}`
     : `Nuevo mensaje de formulario - ${client.slug}`
@@ -135,7 +139,7 @@ export function buildOwnerEmail(client: ClientConfig, form: ParsedForm): SendEma
     `<table cellpadding="0" cellspacing="0">${rows}</table>`
 
   return {
-    from: client.from,
+    from: forms.from,
     to: client.owners,
     replyTo: form.email,
     subject,
@@ -145,15 +149,15 @@ export function buildOwnerEmail(client: ClientConfig, form: ParsedForm): SendEma
 }
 
 /** Correo de confirmación para quien rellenó el formulario (sin texto libre suyo). */
-export function buildConfirmationEmail(client: ClientConfig, form: ParsedForm): SendEmailInput {
-  const { subject, text } = client.confirmation
+export function buildConfirmationEmail(forms: FormSettings, form: ParsedForm): SendEmailInput {
+  const { subject, text } = forms.confirmation
   const html = text
     .split(/\n{2,}/)
     .map((p) => `<p>${toHtml(p)}</p>`)
     .join('')
 
   return {
-    from: client.from,
+    from: forms.from,
     to: form.email,
     subject: oneLine(subject),
     text,
@@ -161,12 +165,23 @@ export function buildConfirmationEmail(client: ClientConfig, form: ParsedForm): 
   }
 }
 
+/** Token de Turnstile del cuerpo (`cf-turnstile-response`), o null si falta o no es texto. */
+export function getTurnstileToken(body: unknown): string | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null
+  const token = (body as Record<string, unknown>)['cf-turnstile-response']
+  return typeof token === 'string' && token.trim() ? token.trim() : null
+}
+
 /** Valida el cuerpo y construye los dos correos. Lanza FormError si no es válido. */
-export function buildFormEmails(client: ClientConfig, body: unknown) {
+export function buildFormEmails(
+  client: Pick<ClientConfig, 'slug' | 'owners'>,
+  forms: FormSettings,
+  body: unknown,
+) {
   const form = parseFormBody(body)
   return {
     form,
-    owner: buildOwnerEmail(client, form),
-    confirmation: buildConfirmationEmail(client, form),
+    owner: buildOwnerEmail(client, forms, form),
+    confirmation: buildConfirmationEmail(forms, form),
   }
 }

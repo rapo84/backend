@@ -2,16 +2,19 @@ import { Hono } from 'hono'
 import { clientContext, type ClientAppEnv, type ClientsApi } from '../middleware/client-context'
 import { createClientService } from '../services/clients'
 import { createEmailService } from '../services/email'
-import { createFormRoutes, type EmailApi } from './forms'
+import { createTurnstileService } from '../services/turnstile'
+import { createFormRoutes, type EmailApi, type TurnstileApi } from './forms'
 
 export type ClientRoutesDeps = {
   clients: (env: ClientAppEnv['Bindings']) => ClientsApi
   email: (env: ClientAppEnv['Bindings']) => EmailApi
+  turnstile: (env: ClientAppEnv['Bindings']) => TurnstileApi
 }
 
 const defaultDeps: ClientRoutesDeps = {
   clients: (env) => createClientService(env),
   email: (env) => createEmailService(env),
+  turnstile: () => createTurnstileService(),
 }
 
 /**
@@ -27,7 +30,7 @@ export function createClientRoutes(deps: ClientRoutesDeps = defaultDeps) {
 
   routes.use('/:slug/*', clientContext(deps.clients))
 
-  routes.route('/', createFormRoutes({ email: deps.email }))
+  routes.route('/', createFormRoutes({ email: deps.email, turnstile: deps.turnstile }))
   // Aquí se registrarán los endpoints futuros: newsletter, reservas...
 
   return routes

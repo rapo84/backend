@@ -1,16 +1,24 @@
 import { Hono } from 'hono'
 import type { ClientAppEnv } from '../middleware/client-context'
 import { createEmailService, EmailError } from '../services/email'
-import { buildFormEmails, FormError, MAX_BODY_CHARS } from '../services/form-emails'
+import { createTurnstileService, TurnstileError } from '../services/turnstile'
+import {
+  buildFormEmails,
+  FormError,
+  getTurnstileToken,
+  MAX_BODY_CHARS,
+} from '../services/form-emails'
 import { readBodyText } from '../lib/read-body'
 
 /** Tope del cuerpo en bruto: MAX_BODY_CHARS caracteres, hasta 4 bytes cada uno en UTF-8. */
 const MAX_BODY_BYTES = MAX_BODY_CHARS * 4
 
 export type EmailApi = Pick<ReturnType<typeof createEmailService>, 'sendEmail'>
+export type TurnstileApi = Pick<ReturnType<typeof createTurnstileService>, 'verify'>
 
 export type FormRoutesDeps = {
   email: (env: ClientAppEnv['Bindings']) => EmailApi
+  turnstile: (env: ClientAppEnv['Bindings']) => TurnstileApi
 }
 
 /**
@@ -28,6 +36,10 @@ export function createFormRoutes(deps: FormRoutesDeps) {
 
   routes.post('/:slug/forms', async (c) => {
     const client = c.get('client')
+
+    // Solo los clientes con la funcionalidad de formularios habilitada.
+    const forms = client.forms
+    if (!forms) return c.json({ error: 'Formulario no habilitado para este cliente' }, 404)
 
     // Exigir application/json fuerza al navegador a hacer la petición previa
     // (OPTIONS) de CORS; un POST "simple" (text/plain) no la haría.
@@ -48,10 +60,34 @@ export function createFormRoutes(deps: FormRoutesDeps) {
     // Validación y construcción de los dos correos.
     let emails
     try {
-      emails = buildFormEmails(client, body)
+      emails = buildFormEmails(client, forms, body)
     } catch (e) {
       if (e instanceof FormError) return c.json({ error: e.message }, 400)
       throw e
+    }
+
+    // Anti-bots (Turnstile), con la clave del widget de ESTE cliente. Va después de
+    // validar el formulario: así un error de validación (400) no gasta el token,
+    // que es de un solo uso, y el usuario puede corregir y reenviar.
+    try {
+      const check = await deps.turnstile(c.env).verify({
+        secret: forms.turnstileSecret,
+        token: getTurnstileToken(body),
+        remoteIp: c.req.header('CF-Connecting-IP') ?? undefined,
+      })
+      if (!check.success)
+        return c.json(
+          {
+            error: 'No se pudo verificar que eres una persona, inténtalo de nuevo',
+            code: 'TURNSTILE_FAILED',
+          },
+          403,
+        )
+    } catch (e) {
+      console.error('No se pudo verificar Turnstile', { slug: client.slug, error: e })
+      if (e instanceof TurnstileError && e.code === 'PROVIDER')
+        return c.json({ error: 'No se pudo verificar la protección anti-bots, inténtalo más tarde' }, 503)
+      return c.json({ error: 'Error interno' }, 500)
     }
 
     // Correo al propietario: es el importante. Si falla, el formulario falla.

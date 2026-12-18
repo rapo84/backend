@@ -15,7 +15,7 @@ export type ClientAppEnv = {
  * Middleware de todas las rutas `/clients/:slug/*`:
  *
  * 1. Carga el cliente por `slug` (una sola consulta por petición). 404 si no
- *    existe; 503 si falla la base de datos.
+ *    existe; 403 si está suspendido; 503 si falla la base de datos.
  * 2. CORS por cliente: si la petición trae `Origin`, debe coincidir exactamente
  *    con uno de los orígenes del cliente (tabla `client_origins`); si no, 403.
  *    Las peticiones sin `Origin` (Postman, curl, servidores) pasan: CORS solo
@@ -41,6 +41,8 @@ export function clientContext(
       return c.json({ error: 'Error interno' }, 500)
     }
     if (!client) return c.json({ error: 'Cliente no encontrado' }, 404)
+    // Un cliente suspendido no responde en ninguna de sus rutas.
+    if (client.status !== 'active') return c.json({ error: 'Cliente no disponible' }, 403)
 
     const origin = c.req.header('Origin')
     if (origin !== undefined && !client.origins.includes(origin))

@@ -6,14 +6,20 @@ import type { Bindings } from '../types'
 
 const clientA: ClientConfig = {
   slug: 'cliente-a',
-  from: 'Web A <hola@dominioa.com>',
+  name: 'Cliente A',
+  status: 'active',
   owners: ['uno@dominioa.com'],
   origins: ['https://dominioa.com', 'https://www.dominioa.com'],
-  confirmation: { subject: 'Hola', text: 'Gracias.' },
+  forms: {
+    from: 'Web A <hola@dominioa.com>',
+    confirmation: { subject: 'Hola', text: 'Gracias.' },
+    turnstileSecret: 'secreto-a',
+  },
 }
 const clientB: ClientConfig = {
   ...clientA,
   slug: 'cliente-b',
+  name: 'Cliente B',
   owners: ['b@dominiob.com'],
   origins: ['https://dominiob.com'],
 }
@@ -31,6 +37,7 @@ const setup = (getClientBySlug?: (slug: string) => Promise<ClientConfig | null>)
   const app = createClientRoutes({
     clients: () => ({ getClientBySlug: lookup }),
     email: () => ({ sendEmail: sendEmail as unknown as EmailApi['sendEmail'] }),
+    turnstile: () => ({ verify: async () => ({ success: true as const }) }),
   })
   const preflight = (slug: string, origin: string) =>
     app.request(
@@ -138,6 +145,44 @@ describe('CORS por cliente: petición real (POST)', () => {
     const { post, lookup } = setup()
     await post('cliente-a', { ...json, Origin: 'https://dominioa.com' })
     expect(lookup).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('estado del cliente', () => {
+  const suspended: ClientConfig = { ...clientA, status: 'suspended' }
+
+  it('un cliente suspendido responde 403 sin cabeceras CORS y sin enviar nada', async () => {
+    const { post, sendEmail } = setup(async () => suspended)
+    const res = await post('cliente-a', { ...json, Origin: 'https://dominioa.com' })
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'Cliente no disponible' })
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('un cliente suspendido tampoco responde a la petición previa', async () => {
+    const { preflight } = setup(async () => suspended)
+    const res = await preflight('cliente-a', 'https://dominioa.com')
+    expect(res.status).toBe(403)
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
+  })
+})
+
+describe('clientes sin formularios', () => {
+  const sinForms: ClientConfig = { ...clientA, forms: null }
+
+  it('siguen teniendo CORS por cliente aunque no tengan formularios', async () => {
+    const { preflight } = setup(async () => sinForms)
+    const res = await preflight('cliente-a', 'https://dominioa.com')
+    expect(res.status).toBe(204)
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://dominioa.com')
+  })
+
+  it('la ruta de formularios responde 404 para ellos', async () => {
+    const { post, sendEmail } = setup(async () => sinForms)
+    const res = await post('cliente-a', json)
+    expect(res.status).toBe(404)
+    expect(sendEmail).not.toHaveBeenCalled()
   })
 })
 

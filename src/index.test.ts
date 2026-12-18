@@ -11,10 +11,15 @@ vi.mock('./services/clients', async (importOriginal) => {
         slug === 'cliente-a'
           ? {
               slug: 'cliente-a',
-              from: 'Web A <hola@dominioa.com>',
+              name: 'Cliente A',
+              status: 'active',
               owners: ['uno@dominioa.com'],
               origins: ['https://dominioa.com'],
-              confirmation: { subject: 'Hola', text: 'Gracias.' },
+              forms: {
+                from: 'Web A <hola@dominioa.com>',
+                confirmation: { subject: 'Hola', text: 'Gracias.' },
+                turnstileSecret: 'secreto-a',
+              },
             }
           : null,
     }),

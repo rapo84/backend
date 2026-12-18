@@ -1,35 +1,56 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createClientRoutes } from './clients'
-import type { EmailApi } from './forms'
+import type { EmailApi, TurnstileApi } from './forms'
 import type { ClientConfig } from '../services/clients'
 import { EmailError } from '../services/email'
+import { TurnstileError } from '../services/turnstile'
 import { MAX_BODY_CHARS } from '../services/form-emails'
 import type { Bindings } from '../types'
 
 const client: ClientConfig = {
   slug: 'cliente-a',
-  from: 'Web A <hola@dominioa.com>',
+  name: 'Cliente A',
+  status: 'active',
   owners: ['uno@dominioa.com', 'dos@dominioa.com'],
   origins: ['https://dominioa.com'],
-  confirmation: { subject: 'Hemos recibido tu solicitud', text: 'Gracias por escribirnos.' },
+  forms: {
+    from: 'Web A <hola@dominioa.com>',
+    confirmation: { subject: 'Hemos recibido tu solicitud', text: 'Gracias por escribirnos.' },
+    turnstileSecret: 'secreto-turnstile-de-a',
+  },
 }
 
 const env = {} as Bindings
-const valid = { Nombre: 'Ana', email: 'ana@ejemplo.com', Mensaje: 'Hola', _form: 'contacto' }
+const valid = {
+  Nombre: 'Ana',
+  email: 'ana@ejemplo.com',
+  Mensaje: 'Hola',
+  _form: 'contacto',
+  'cf-turnstile-response': 'token-valido',
+}
 
-const setup = (opts: { sendEmail?: ReturnType<typeof vi.fn> } = {}) => {
-  const getClientBySlug = vi.fn(async (slug: string) => (slug === client.slug ? client : null))
+const setup = (
+  opts: {
+    sendEmail?: ReturnType<typeof vi.fn>
+    verify?: ReturnType<typeof vi.fn>
+    client?: ClientConfig
+  } = {},
+) => {
+  const current = opts.client ?? client
+  const getClientBySlug = vi.fn(async (slug: string) => (slug === current.slug ? current : null))
   const sendEmail = opts.sendEmail ?? vi.fn().mockResolvedValue({ id: 'x' })
+  const verify = opts.verify ?? vi.fn().mockResolvedValue({ success: true })
   const app = createClientRoutes({
     clients: () => ({ getClientBySlug }),
     email: () => ({ sendEmail: sendEmail as unknown as EmailApi['sendEmail'] }),
+    turnstile: () => ({ verify: verify as unknown as TurnstileApi['verify'] }),
   })
   // Sin cabecera Origin (como Postman o curl): el CORS se prueba en clients.test.ts
   const post = (
     body: BodyInit | null,
     headers: Record<string, string> = { 'Content-Type': 'application/json' },
   ) => app.request('/cliente-a/forms', { method: 'POST', headers, body }, env)
-  return { post, getClientBySlug, sendEmail }
+  return { post, getClientBySlug, sendEmail, verify }
 }
 
 beforeEach(() => {
@@ -48,7 +69,7 @@ describe('POST /:slug/forms', () => {
     expect(owner).toMatchObject({
       to: client.owners,
       replyTo: 'ana@ejemplo.com',
-      from: client.from,
+      from: client.forms?.from,
     })
     expect(confirmation).toMatchObject({
       to: 'ana@ejemplo.com',
@@ -170,3 +191,104 @@ describe('POST /:slug/forms', () => {
     expect(logged).not.toContain('ana@ejemplo.com')
   })
 })
+
+describe('clientes sin formularios habilitados', () => {
+  it('404 con un mensaje claro y sin enviar nada ni verificar Turnstile', async () => {
+    const { post, sendEmail, verify } = setup({ client: { ...client, forms: null } })
+    const res = await post(JSON.stringify(valid))
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'Formulario no habilitado para este cliente' })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(verify).not.toHaveBeenCalled()
+  })
+})
+
+describe('Turnstile', () => {
+  it('verifica con la clave secreta del cliente, el token y la IP', async () => {
+    const { post, verify } = setup()
+    await app_post_with_ip(post, valid)
+    expect(verify).toHaveBeenCalledWith({
+      secret: 'secreto-turnstile-de-a',
+      token: 'token-valido',
+      remoteIp: '203.0.113.7',
+    })
+  })
+
+  it('403 con code TURNSTILE_FAILED si la verificación falla, sin enviar nada', async () => {
+    const verify = vi.fn().mockResolvedValue({ success: false, errorCodes: ['timeout-or-duplicate'] })
+    const { post, sendEmail } = setup({ verify })
+    const res = await post(JSON.stringify(valid))
+    expect(res.status).toBe(403)
+    expect(await res.json()).toMatchObject({ code: 'TURNSTILE_FAILED' })
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('403 si no se envía token (el servicio devuelve fallo)', async () => {
+    const verify = vi.fn().mockResolvedValue({ success: false, errorCodes: ['missing-input-response'] })
+    const { post, sendEmail } = setup({ verify })
+    const { 'cf-turnstile-response': _omit, ...sinToken } = valid
+    const res = await post(JSON.stringify(sinToken))
+    expect(res.status).toBe(403)
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({ token: null }))
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('no gasta el token si el formulario es inválido (400 antes de verificar)', async () => {
+    const { post, verify, sendEmail } = setup()
+    const res = await post(JSON.stringify({ Nombre: 'Ana', 'cf-turnstile-response': 'tok' }))
+    expect(res.status).toBe(400)
+    expect(verify).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('503 genérico si no se puede contactar con Turnstile, sin enviar nada', async () => {
+    const verify = vi
+      .fn()
+      .mockRejectedValue(new TurnstileError('No se pudo contactar con Turnstile', 'PROVIDER'))
+    const { post, sendEmail } = setup({ verify })
+    const res = await post(JSON.stringify(valid))
+    expect(res.status).toBe(503)
+    expect(await res.text()).not.toContain('Turnstile')
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('500 genérico si la clave del cliente es inválida, y se registra', async () => {
+    const verify = vi
+      .fn()
+      .mockRejectedValue(new TurnstileError('clave inválida', 'CONFIG', { cause: ['invalid-input-secret'] }))
+    const { post, sendEmail } = setup({ verify })
+    const res = await post(JSON.stringify(valid))
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'Error interno' })
+    expect(sendEmail).not.toHaveBeenCalled()
+    expect(console.error).toHaveBeenCalledWith(
+      'No se pudo verificar Turnstile',
+      expect.objectContaining({ slug: 'cliente-a' }),
+    )
+  })
+
+  it('el token y la clave secreta no aparecen en los correos ni en los logs', async () => {
+    const verify = vi.fn().mockRejectedValue(new TurnstileError('x', 'CONFIG'))
+    const { post } = setup({ verify })
+    await post(JSON.stringify({ ...valid, 'cf-turnstile-response': 'TOKEN_UNICO' }))
+    const logged = JSON.stringify((console.error as ReturnType<typeof vi.fn>).mock.calls)
+    expect(logged).not.toContain('TOKEN_UNICO')
+    expect(logged).not.toContain('secreto-turnstile-de-a')
+
+    const ok = setup()
+    await ok.post(JSON.stringify({ ...valid, 'cf-turnstile-response': 'TOKEN_UNICO' }))
+    expect(JSON.stringify(ok.sendEmail.mock.calls)).not.toContain('TOKEN_UNICO')
+    expect(JSON.stringify(ok.sendEmail.mock.calls)).not.toContain('secreto-turnstile-de-a')
+  })
+})
+
+// POST con la cabecera que Cloudflare añade con la IP del visitante
+async function app_post_with_ip(
+  post: (body: BodyInit | null, headers?: Record<string, string>) => Response | Promise<Response>,
+  body: unknown,
+) {
+  return post(JSON.stringify(body), {
+    'Content-Type': 'application/json',
+    'CF-Connecting-IP': '203.0.113.7',
+  })
+}
