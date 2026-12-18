@@ -288,6 +288,38 @@ Se prefieren **dos envíos separados** frente al batch: al ser atómico, un
 problema con el correo del usuario haría que el propietario perdiera el
 contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
 
+### Límite de envíos
+
+**Implementado (paso 7)** con el *binding* de **Rate Limiting de Cloudflare**
+(`src/services/rate-limit.ts`; se declara en `wrangler.toml`, `[[ratelimits]]`,
+y requiere Wrangler 4.36.0 o superior). Dos límites, ajustables solo en
+`wrangler.toml`, sin tocar código:
+
+| Límite | Clave | Valor | Para qué |
+| ------ | ----- | ----- | -------- |
+| Por visitante | `slug:IP` | 3 por minuto | Frena a un emisor abusivo |
+| Por cliente | `slug` | 20 por minuto | Protege a cada cliente de una avalancha, venga de donde venga |
+
+Respuesta al superarlo: `429` con `code: "RATE_LIMITED"` y `Retry-After: 60`.
+
+**Dónde va en el flujo:** después de validar el formulario y **antes** de Turnstile.
+Después de validar, para que peticiones inválidas no gasten el cupo de otros; antes
+de Turnstile, para no llamar a Cloudflare por quien ya está limitado. Y se comprueba
+**primero el de visitante**: si fuera al revés, una IP abusiva gastaría el cupo
+compartido del cliente y bloquearía a sus usuarios legítimos.
+
+**Limitaciones (documentación de Cloudflare):**
+- Es **aproximado** ("permisivo, eventualmente consistente"): sirve para frenar
+  abusos, no para contar con exactitud.
+- El contador es **local a cada ubicación** de Cloudflare.
+- El periodo solo puede ser 10 o 60 segundos (no "3 por hora").
+- Cloudflare desaconseja usar solo la IP como clave (muchas personas comparten una);
+  por eso la clave de visitante incluye el cliente y existe además el límite por cliente.
+
+**Si el limitador falla** (o no está configurado) se deja pasar la petición y se
+registra el error: preferimos no bloquear formularios legítimos; Turnstile sigue
+protegiendo. Hay que mirar los logs si se sospecha que no está activo.
+
 ### Seguridad
 
 - **Correo a terceros / spam:** el email de confirmación sale del campo `email`
@@ -295,7 +327,7 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
   podría hacer que el backend envíe mensajes a un tercero desde el dominio del
   cliente. Mitigaciones:
   - Protección anti-bots (Turnstile de Cloudflare).
-  - Límite de envíos por IP y por correo.
+  - Límite de envíos (ver "Límite de envíos").
   - Confirmación **sin texto libre del usuario** (como mucho su nombre ya
     sanitizado).
 - **CORS no basta:** solo protege frente a navegadores; Postman o curl lo
@@ -355,7 +387,7 @@ contacto. Dos peticiones quedan muy por debajo de 10 por segundo.
    Antes de probarlo hay que ejecutar la migración
    `docs/neon/migrations/001-identity-and-form-settings.sql` en cada rama de Neon. Probar
    el endpoint antes y después del cambio para ver exactamente qué aporta.
-7. **Límite de envíos** por IP y por correo, también en un paso aparte.
+7. **Límite de envíos** *(hecho)*, en un paso aparte: ver "Límite de envíos".
 8. Retirar o proteger `/email/test` antes de producción.
 9. **Reglas para agentes** (ver sección siguiente).
 

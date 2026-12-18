@@ -32,16 +32,20 @@ de contacto, newsletter, reservas...). Todos siguen la misma convención.
    puede cerrar el paso; con un POST "simple" no lo haría.
 7. **El cuerpo se lee con tope de bytes** (`readBodyText` de `src/lib/read-body.ts`),
    nunca con `c.req.json()` directo (413 si se excede).
-8. **Todo endpoint de formulario verifica Turnstile** con la clave secreta del
+8. **Todo endpoint de formulario aplica el límite de envíos** (por visitante y por
+   cliente, `src/services/rate-limit.ts`) después de validar el cuerpo y antes de
+   Turnstile. Se comprueba primero el de visitante. Los valores están en
+   `wrangler.toml`, nunca en el código.
+9. **Todo endpoint de formulario verifica Turnstile** con la clave secreta del
    widget **del propio cliente** (`client.turnstileSecret`), después de validar el
    cuerpo y antes de enviar nada. Un token inválido es `403` con
    `code: "TURNSTILE_FAILED"`. La clave secreta y el token nunca se registran, ni
    se devuelven, ni van en un correo.
-9. **Respuestas de error genéricas**; la causa real va a los logs
+10. **Respuestas de error genéricas**; la causa real va a los logs
    (ver `errors-and-logging.md`).
-10. **Las dependencias se inyectan** (`createXRoutes(deps)`) para probar el
+11. **Las dependencias se inyectan** (`createXRoutes(deps)`) para probar el
    endpoint sin red ni base de datos.
-11. **Si cambia el contrato** (campos reservados, límites, códigos de respuesta,
+12. **Si cambia el contrato** (campos reservados, límites, códigos de respuesta,
    URL), actualizar **en el mismo cambio** las guías de
    `docs/guias-frontend/` (`formularios.md`, y `turnstile.md` si afecta al
    widget): son los documentos que se copian al repo del frontend de cada

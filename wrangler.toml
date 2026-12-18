@@ -8,6 +8,29 @@ compatibility_flags = ["nodejs_compat"]
 # Dominios de tus webs que pueden llamar al backend (separados por comas)
 ALLOWED_ORIGINS = "http://localhost:4321,http://localhost:5173"
 
+# Límite de envíos de formularios (Rate Limiting de Cloudflare). Ver src/services/rate-limit.ts.
+# limit = peticiones permitidas en `period` segundos (solo 10 o 60), POR UBICACIÓN de
+# Cloudflare y de forma aproximada (no es un contador exacto).
+# namespace_id: número entero, único en tu cuenta de Cloudflare.
+
+# Por visitante: 3 envíos por minuto por IP (y cliente)
+[[ratelimits]]
+name = "FORM_LIMIT_IP"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 3
+  period = 60
+
+# Por cliente: 20 envíos por minuto en total
+[[ratelimits]]
+name = "FORM_LIMIT_CLIENT"
+namespace_id = "1002"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
 # Observabilidad: mantiene sincronizado lo activado en el dashboard de Cloudflare
 [observability.logs]
 enabled = true

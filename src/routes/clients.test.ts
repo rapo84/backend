@@ -38,6 +38,7 @@ const setup = (getClientBySlug?: (slug: string) => Promise<ClientConfig | null>)
     clients: () => ({ getClientBySlug: lookup }),
     email: () => ({ sendEmail: sendEmail as unknown as EmailApi['sendEmail'] }),
     turnstile: () => ({ verify: async () => ({ success: true as const }) }),
+    rateLimit: () => ({ check: async () => ({ allowed: true as const }) }),
   })
   const preflight = (slug: string, origin: string) =>
     app.request(

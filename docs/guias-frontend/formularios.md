@@ -219,7 +219,7 @@ Notas sobre el ejemplo:
 | `403` | El cliente está suspendido *(desde un navegador se ve como error de CORS)* | `{ "error": "Cliente no disponible" }` |
 | `413` | El cuerpo enviado es demasiado grande | `{ "error": "..." }` |
 | `415` | Falta `Content-Type: application/json` | `{ "error": "..." }` |
-| `429` | Demasiados envíos seguidos *(aún no implementado)* | `{ "error": "..." }` |
+| `429` | Demasiados envíos seguidos *(provisional)*: se ha superado el límite del visitante o del cliente. Espera un minuto | `{ "error": "...", "code": "RATE_LIMITED" }` y cabecera `Retry-After: 60` |
 | `502` | El servicio de correo falló | `{ "error": "..." }` |
 | `503` | El backend no pudo consultar su base de datos o contactar con Turnstile; reintentar más tarde | `{ "error": "..." }` |
 | `500` | Error interno del backend | `{ "error": "Error interno" }` |
@@ -242,6 +242,11 @@ ya esté en la bandeja del propietario.
 - **403 con `code: "TURNSTILE_FAILED"`:** el token del widget falta, caducó (dura 5
   minutos), ya se usó o es inválido. Reinicia el widget (`turnstile.reset()`) y
   reintenta. Ver `turnstile.md`.
+- **429 con `code: "RATE_LIMITED"`:** se enviaron demasiados formularios en poco
+  tiempo *(límites provisionales: unos 3 por minuto por visitante y unos 20 por
+  minuto en total por cliente)*. Muestra un mensaje amable ("inténtalo de nuevo en
+  un minuto") y no reintentes automáticamente. El límite es aproximado y se aplica
+  por ubicación de Cloudflare. Si ocurre en pruebas, espera un minuto.
 - **404:** el `slug` está mal escrito o no existe, o ese cliente no tiene los
   formularios habilitados (pide que los activen).
 - **415:** falta la cabecera `Content-Type: application/json`, o se está enviando

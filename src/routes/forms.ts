@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { ClientAppEnv } from '../middleware/client-context'
 import { createEmailService, EmailError } from '../services/email'
 import { createTurnstileService, TurnstileError } from '../services/turnstile'
+import { createFormRateLimiter } from '../services/rate-limit'
 import {
   buildFormEmails,
   FormError,
@@ -15,10 +16,12 @@ const MAX_BODY_BYTES = MAX_BODY_CHARS * 4
 
 export type EmailApi = Pick<ReturnType<typeof createEmailService>, 'sendEmail'>
 export type TurnstileApi = Pick<ReturnType<typeof createTurnstileService>, 'verify'>
+export type RateLimitApi = Pick<ReturnType<typeof createFormRateLimiter>, 'check'>
 
 export type FormRoutesDeps = {
   email: (env: ClientAppEnv['Bindings']) => EmailApi
   turnstile: (env: ClientAppEnv['Bindings']) => TurnstileApi
+  rateLimit: (env: ClientAppEnv['Bindings']) => RateLimitApi
 }
 
 /**
@@ -66,6 +69,19 @@ export function createFormRoutes(deps: FormRoutesDeps) {
       throw e
     }
 
+    // Límite de envíos (por visitante y por cliente). Va después de validar, para que
+    // peticiones inválidas no gasten el cupo de otros, y antes de Turnstile, para no
+    // llamar a Cloudflare por quien ya está limitado.
+    const ip = c.req.header('CF-Connecting-IP') ?? undefined
+    const limit = await deps.rateLimit(c.env).check({ slug: client.slug, ip })
+    if (!limit.allowed) {
+      c.header('Retry-After', '60')
+      return c.json(
+        { error: 'Demasiados envíos seguidos, inténtalo de nuevo en un minuto', code: 'RATE_LIMITED' },
+        429,
+      )
+    }
+
     // Anti-bots (Turnstile), con la clave del widget de ESTE cliente. Va después de
     // validar el formulario: así un error de validación (400) no gasta el token,
     // que es de un solo uso, y el usuario puede corregir y reenviar.
@@ -73,7 +89,7 @@ export function createFormRoutes(deps: FormRoutesDeps) {
       const check = await deps.turnstile(c.env).verify({
         secret: forms.turnstileSecret,
         token: getTurnstileToken(body),
-        remoteIp: c.req.header('CF-Connecting-IP') ?? undefined,
+        remoteIp: ip,
       })
       if (!check.success)
         return c.json(

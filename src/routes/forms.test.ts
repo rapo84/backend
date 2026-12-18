@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createClientRoutes } from './clients'
-import type { EmailApi, TurnstileApi } from './forms'
+import type { EmailApi, RateLimitApi, TurnstileApi } from './forms'
 import type { ClientConfig } from '../services/clients'
 import { EmailError } from '../services/email'
 import { TurnstileError } from '../services/turnstile'
@@ -33,6 +33,7 @@ const setup = (
   opts: {
     sendEmail?: ReturnType<typeof vi.fn>
     verify?: ReturnType<typeof vi.fn>
+    check?: ReturnType<typeof vi.fn>
     client?: ClientConfig
   } = {},
 ) => {
@@ -40,17 +41,19 @@ const setup = (
   const getClientBySlug = vi.fn(async (slug: string) => (slug === current.slug ? current : null))
   const sendEmail = opts.sendEmail ?? vi.fn().mockResolvedValue({ id: 'x' })
   const verify = opts.verify ?? vi.fn().mockResolvedValue({ success: true })
+  const check = opts.check ?? vi.fn().mockResolvedValue({ allowed: true })
   const app = createClientRoutes({
     clients: () => ({ getClientBySlug }),
     email: () => ({ sendEmail: sendEmail as unknown as EmailApi['sendEmail'] }),
     turnstile: () => ({ verify: verify as unknown as TurnstileApi['verify'] }),
+    rateLimit: () => ({ check: check as unknown as RateLimitApi['check'] }),
   })
   // Sin cabecera Origin (como Postman o curl): el CORS se prueba en clients.test.ts
   const post = (
     body: BodyInit | null,
     headers: Record<string, string> = { 'Content-Type': 'application/json' },
   ) => app.request('/cliente-a/forms', { method: 'POST', headers, body }, env)
-  return { post, getClientBySlug, sendEmail, verify }
+  return { post, getClientBySlug, sendEmail, verify, check }
 }
 
 beforeEach(() => {
@@ -200,6 +203,56 @@ describe('clientes sin formularios habilitados', () => {
     expect(await res.json()).toEqual({ error: 'Formulario no habilitado para este cliente' })
     expect(sendEmail).not.toHaveBeenCalled()
     expect(verify).not.toHaveBeenCalled()
+  })
+})
+
+describe('límite de envíos', () => {
+  it('comprueba el límite con el slug del cliente y la IP del visitante', async () => {
+    const { post, check } = setup()
+    await post(JSON.stringify(valid), {
+      'Content-Type': 'application/json',
+      'CF-Connecting-IP': '203.0.113.7',
+    })
+    expect(check).toHaveBeenCalledWith({ slug: 'cliente-a', ip: '203.0.113.7' })
+  })
+
+  it('429 con code RATE_LIMITED y Retry-After si se supera, sin Turnstile ni correos', async () => {
+    const check = vi.fn().mockResolvedValue({ allowed: false, scope: 'ip' })
+    const { post, verify, sendEmail } = setup({ check })
+    const res = await post(JSON.stringify(valid))
+    expect(res.status).toBe(429)
+    expect(await res.json()).toMatchObject({ code: 'RATE_LIMITED' })
+    expect(res.headers.get('Retry-After')).toBe('60')
+    expect(verify).not.toHaveBeenCalled()
+    expect(sendEmail).not.toHaveBeenCalled()
+  })
+
+  it('429 también si el que se supera es el límite del cliente', async () => {
+    const check = vi.fn().mockResolvedValue({ allowed: false, scope: 'client' })
+    const { post } = setup({ check })
+    expect((await post(JSON.stringify(valid))).status).toBe(429)
+  })
+
+  it('va DESPUÉS de validar: un formulario inválido (400) no gasta el límite', async () => {
+    const { post, check } = setup()
+    const res = await post(JSON.stringify({ Nombre: 'Ana', 'cf-turnstile-response': 'tok' }))
+    expect(res.status).toBe(400)
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it('va ANTES de Turnstile: se comprueba el límite antes de verificar el token', async () => {
+    const order: string[] = []
+    const check = vi.fn(async () => (order.push('limite'), { allowed: true }))
+    const verify = vi.fn(async () => (order.push('turnstile'), { success: true }))
+    const { post } = setup({ check, verify })
+    await post(JSON.stringify(valid))
+    expect(order).toEqual(['limite', 'turnstile'])
+  })
+
+  it('un cliente sin formularios responde 404 sin gastar el límite', async () => {
+    const { post, check } = setup({ client: { ...client, forms: null } })
+    await post(JSON.stringify(valid))
+    expect(check).not.toHaveBeenCalled()
   })
 })
 
